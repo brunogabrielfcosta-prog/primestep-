@@ -178,6 +178,61 @@ const ETAPAS_PEDIDO = [
   { id: "terceirizado", label: "No terceirizado", color: "#C7A96B" },
   { id: "entregue", label: "Entregue", color: "#4B6552" },
 ];
+// Etapas de produção de cada par (o que está sendo feito nele), estilo linha de produção.
+const ETAPAS_PRODUCAO = [
+  { id: "fila", label: "Na fila", curto: "Fila", color: "#8A8478" },
+  { id: "limpeza", label: "Em limpeza", curto: "Limpeza", color: "#5B7A8C" },
+  { id: "secagem", label: "Secando / acabamento", curto: "Secagem", color: "#C7A96B" },
+  { id: "pronto", label: "Pronto p/ entregar", curto: "Pronto", color: "#4B6552" },
+];
+// Prazo padrão prometido ao cliente (dias corridos a partir da entrada).
+const PRAZO_PADRAO_DIAS = 5;
+function somarDias(iso, n) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + n);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+function prazoPadrao(dataEntrada) {
+  return somarDias(dataEntrada || todayStr(), PRAZO_PADRAO_DIAS);
+}
+// Próximo código sequencial do par: PS-0001, PS-0002...
+function proximoCodigo(pedidos) {
+  const max = (pedidos || []).reduce((m, p) => {
+    const n = parseInt(String(p.codigo || "").replace(/\D/g, ""), 10);
+    return Number.isFinite(n) && n > m ? n : m;
+  }, 0);
+  return `PS-${String(max + 1).padStart(4, "0")}`;
+}
+function producaoDoPedido(p) {
+  if (p.etapa === "entregue") return "pronto";
+  return ETAPAS_PRODUCAO.some((e) => e.id === p.producao) ? p.producao : "fila";
+}
+// Atrasado: passou do prazo e ainda não está pronto nem entregue.
+function pedidoAtrasado(p) {
+  if (p.etapa === "entregue" || producaoDoPedido(p) === "pronto") return false;
+  const prazo = p.prazo || prazoPadrao(p.dataEntrada);
+  return prazo < todayStr();
+}
+function diasAtePrazo(p) {
+  const prazo = p.prazo || prazoPadrao(p.dataEntrada);
+  return -diasDesde(prazo);
+}
+// Mensagem de status para o cliente no WhatsApp.
+function recadoStatusPedido(p) {
+  const nome = (p.cliente || "").split(" ")[0];
+  const cod = p.codigo ? ` (${p.codigo})` : "";
+  const prazo = p.prazo ? formatDateBR(p.prazo) : "";
+  const fase = p.etapa === "entregue" ? "entregue" : p.etapa === "terceirizado" ? "terceirizado" : producaoDoPedido(p);
+  const textos = {
+    fila: `Oi, ${nome}! Seu tênis${cod} já está com a gente na PrimeStep e entrou na fila de limpeza.${prazo ? ` Previsão de entrega: ${prazo}.` : ""}`,
+    limpeza: `Oi, ${nome}! Seu tênis${cod} está em limpeza agora na PrimeStep. 🧼${prazo ? ` Previsão: ${prazo}.` : ""}`,
+    secagem: `Oi, ${nome}! Seu tênis${cod} já foi limpo e está na secagem/acabamento. Falta pouco!${prazo ? ` Previsão: ${prazo}.` : ""}`,
+    terceirizado: `Oi, ${nome}! Seu tênis${cod} está no serviço especializado (reparo).${prazo ? ` Previsão: ${prazo}.` : ""} Te aviso assim que voltar.`,
+    pronto: `Oi, ${nome}! Seu tênis${cod} está pronto ✨ Bora combinar a entrega?`,
+    entregue: `Oi, ${nome}! Obrigado por confiar na PrimeStep 🙌 Se puder, manda uma foto do tênis no pé pra gente!`,
+  };
+  return textos[fase] || textos.fila;
+}
 function paresDoPedido(p) {
   return p.pares != null ? Number(p.pares) || 0 : 1;
 }
@@ -187,11 +242,12 @@ function resumoServicos(v) {
     .map((it) => (it.quantidade > 1 ? `${it.servico} (x${it.quantidade})` : it.servico))
     .join(", ");
 }
-function pedidoDaVenda(v, etapa) {
+function pedidoDaVenda(v, etapa, codigo) {
   const hoje = todayStr();
   return {
     id: uid(), vendaId: v.id, cliente: v.cliente, tenis: resumoServicos(v), pares: paresDaVenda(v) || 1,
-    dataEntrada: v.data, etapa, observacoes: "",
+    dataEntrada: v.data, etapa, observacoes: "", codigo: codigo || null,
+    prazo: prazoPadrao(v.data), producao: etapa === "entregue" ? "pronto" : "fila",
     dataTerceirizado: etapa === "terceirizado" ? hoje : null,
     dataEntrega: etapa === "entregue" ? hoje : null,
   };
@@ -514,6 +570,7 @@ function rowToPedido(row) {
     etapa: row.etapa, observacoes: row.observacoes || "", dataEntrega: row.data_entrega || null,
     vendaId: row.venda_id || null, pares: row.pares != null ? Number(row.pares) : null,
     dataTerceirizado: row.data_terceirizado || null,
+    codigo: row.codigo || null, prazo: row.prazo || null, producao: row.producao || null,
   };
 }
 
@@ -647,6 +704,7 @@ async function upsertPedido(p) {
     id: p.id, cliente: p.cliente, tenis: p.tenis, data_entrada: p.dataEntrada,
     etapa: p.etapa, observacoes: p.observacoes, data_entrega: p.dataEntrega || null,
     venda_id: p.vendaId || null, pares: p.pares != null ? p.pares : null, data_terceirizado: p.dataTerceirizado || null,
+    codigo: p.codigo || null, prazo: p.prazo || null, producao: p.producao || null,
   });
   if (error) avisarErro("salvar o par em processo", error);
 }
@@ -1651,6 +1709,9 @@ function PedidoModal({ initial, onSave, onClose }) {
   const [etapa, setEtapa] = useState(initial?.etapa || ETAPAS_PEDIDO[0].id);
   const [observacoes, setObservacoes] = useState(initial?.observacoes || "");
   const [pares, setPares] = useState(initial?.pares != null ? String(initial.pares) : "1");
+  const [prazo, setPrazo] = useState(initial?.prazo || prazoPadrao(initial?.dataEntrada || todayStr()));
+  const [prazoManual, setPrazoManual] = useState(!!initial?.prazo);
+  const [producao, setProducao] = useState(initial ? producaoDoPedido(initial) : "fila");
   const [error, setError] = useState("");
 
   function handleSubmit(e) {
@@ -1674,6 +1735,9 @@ function PedidoModal({ initial, onSave, onClose }) {
       vendaId: initial?.vendaId || null,
       dataTerceirizado: etapa === "terceirizado" ? (initial?.dataTerceirizado || todayStr()) : etapa === "primestep" ? null : initial?.dataTerceirizado || null,
       dataEntrega: etapa === "entregue" ? (initial?.dataEntrega || todayStr()) : null,
+      codigo: initial?.codigo || null,
+      prazo: prazo || prazoPadrao(dataEntrada),
+      producao: etapa === "entregue" ? "pronto" : producao,
     });
   }
 
@@ -1690,6 +1754,7 @@ function PedidoModal({ initial, onSave, onClose }) {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
             <h3 style={{ margin: 0, fontFamily: "Manrope, sans-serif", fontSize: 18, fontWeight: 700, color: "var(--ink)" }}>
               {initial ? "Editar pedido" : "Novo pedido"}
+              {initial?.codigo && <span style={{ marginLeft: 8, fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: "var(--muted)" }}>{initial.codigo}</span>}
             </h3>
             <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--muted)", padding: 4 }}>
               <X size={18} />
@@ -1706,7 +1771,17 @@ function PedidoModal({ initial, onSave, onClose }) {
               <input type="number" min="1" value={pares} onChange={(e) => setPares(e.target.value)} style={{ ...inputStyle, width: 100 }} />
             </Field>
             <Field label="Data de entrada">
-              <input type="date" value={dataEntrada} onChange={(e) => setDataEntrada(e.target.value)} style={inputStyle} />
+              <input type="date" value={dataEntrada} onChange={(e) => { setDataEntrada(e.target.value); if (!prazoManual && e.target.value) setPrazo(prazoPadrao(e.target.value)); }} style={inputStyle} />
+            </Field>
+            <Field label={`Prazo de entrega (padrão: ${PRAZO_PADRAO_DIAS} dias)`}>
+              <input type="date" value={prazo} onChange={(e) => { setPrazo(e.target.value); setPrazoManual(true); }} style={inputStyle} />
+            </Field>
+            <Field label="Etapa da produção">
+              <select value={producao} onChange={(e) => setProducao(e.target.value)} style={inputStyle}>
+                {ETAPAS_PRODUCAO.map((et) => (
+                  <option key={et.id} value={et.id}>{et.label}</option>
+                ))}
+              </select>
             </Field>
             <Field label="Onde está">
               <select value={etapa} onChange={(e) => setEtapa(e.target.value)} style={inputStyle}>
@@ -2687,6 +2762,12 @@ function montarRecadoDoDia({ vendas, pedidos, clientes, alvo, hoje, melhorDiaSem
     if (foraHaMuito.length) partes.push(`${foraHaMuito.length} pedido${foraHaMuito.length === 1 ? "" : "s"} no terceirizado há mais de 7 dias (${foraHaMuito.slice(0, 3).map((p) => p.cliente).join(", ")})`);
     itens.push({ tom: foraHaMuito.length ? "atencao" : "info", texto: `Ainda não entregues: ${partes.join(" · ")}.` });
   }
+  const atrasadosHoje = pedidos.filter(pedidoAtrasado);
+  const prontosHoje = pedidos.filter((p) => p.etapa === "primestep" && producaoDoPedido(p) === "pronto");
+  if (atrasadosHoje.length)
+    itens.push({ tom: "atencao", texto: `${atrasadosHoje.length} pedido${atrasadosHoje.length === 1 ? "" : "s"} atrasado${atrasadosHoje.length === 1 ? "" : "s"}: ${atrasadosHoje.slice(0, 3).map((p) => `${p.codigo || ""} ${p.cliente}`.trim()).join(", ")}. Avise o cliente e priorize.` });
+  if (prontosHoje.length)
+    itens.push({ tom: "info", texto: `${labelPares(prontosHoje.reduce((s, p) => s + paresDoPedido(p), 0))} pronto${prontosHoje.length === 1 ? "" : "s"} esperando entrega: combine com os clientes.` });
 
   // 5. Aniversariantes
   const mmdd = (d) => `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -2931,23 +3012,59 @@ function ResumoDoMes({ vendas, despesas, clientes, mesKey, mesLabel, alvo }) {
 }
 
 // ---------- Operacional: onde estão os pares ----------
-function OperacionalTab({ pedidos, vendas, onMover, onEditar, onExcluir, onAdicionarVenda }) {
+function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, onEditar, onExcluir, onAdicionarVenda }) {
   const [verEntregues, setVerEntregues] = useState(false);
+  const [busca, setBusca] = useState("");
   const rotulo = { fontFamily: "Inter, sans-serif", fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--muted)", fontWeight: 600 };
+  const mono = "'JetBrains Mono', monospace";
   const btn = (primario) => ({
-    padding: "6px 10px", borderRadius: 4, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "Inter, sans-serif",
+    padding: "6px 10px", borderRadius: 4, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "Inter, sans-serif", textDecoration: "none",
     border: primario ? "none" : "1px solid var(--paper-line)", background: primario ? "var(--ink)" : "#FFFDF8", color: primario ? "var(--paper)" : "var(--ink)",
   });
   const somaP = (l) => l.reduce((s, p) => s + paresDoPedido(p), 0);
-  const porEntrada = (a, b) => (a.dataEntrada < b.dataEntrada ? -1 : 1);
-  const aqui = pedidos.filter((p) => p.etapa === "primestep").sort(porEntrada);
-  const fora = pedidos.filter((p) => p.etapa === "terceirizado").sort((a, b) => ((a.dataTerceirizado || a.dataEntrada) < (b.dataTerceirizado || b.dataEntrada) ? -1 : 1));
-  const entregues = pedidos.filter((p) => p.etapa === "entregue").sort((a, b) => ((a.dataEntrega || "") < (b.dataEntrega || "") ? 1 : -1));
+  const porPrazo = (a, b) => ((a.prazo || prazoPadrao(a.dataEntrada)) < (b.prazo || prazoPadrao(b.dataEntrada)) ? -1 : 1);
+
+  // Busca por código ou cliente.
+  const termo = normalizarNome(busca);
+  const filtrados = termo
+    ? pedidos.filter((p) => normalizarNome(p.cliente).includes(termo) || normalizarNome(p.codigo).includes(termo) || normalizarNome(p.tenis).includes(termo))
+    : pedidos;
+
+  const ativos = filtrados.filter((p) => p.etapa !== "entregue");
   // Etapas antigas (do quadro anterior) contam como "aqui".
-  const antigos = pedidos.filter((p) => !ETAPAS_PEDIDO.some((e) => e.id === p.etapa));
+  const aqui = ativos.filter((p) => p.etapa !== "terceirizado").sort(porPrazo);
+  const fora = ativos.filter((p) => p.etapa === "terceirizado").sort(porPrazo);
+  const entregues = filtrados.filter((p) => p.etapa === "entregue").sort((a, b) => ((a.dataEntrega || "") < (b.dataEntrega || "") ? 1 : -1));
+  const atrasados = ativos.filter(pedidoAtrasado).sort(porPrazo);
+  const prontos = ativos.filter((p) => producaoDoPedido(p) === "pronto" && p.etapa !== "terceirizado");
+  const emProducao = ativos.filter((p) => !prontos.includes(p));
   const mesAtual = todayStr().slice(0, 7);
-  const entreguesMes = entregues.filter((p) => (p.dataEntrega || "").startsWith(mesAtual));
+  const entreguesMes = pedidos.filter((p) => p.etapa === "entregue" && (p.dataEntrega || "").startsWith(mesAtual));
+  const venceHoje = ativos.filter((p) => !pedidoAtrasado(p) && producaoDoPedido(p) !== "pronto" && (p.prazo || prazoPadrao(p.dataEntrada)) === todayStr());
+
+  // Pares que entraram por semana (últimas 8 semanas, semana começando na segunda).
+  const semanas = useMemo(() => {
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const seg = new Date(hoje); seg.setDate(hoje.getDate() - ((hoje.getDay() + 6) % 7));
+    const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const out = [];
+    for (let i = 7; i >= 0; i--) {
+      const ini = new Date(seg); ini.setDate(seg.getDate() - i * 7);
+      const fim = new Date(ini); fim.setDate(ini.getDate() + 7);
+      const a = iso(ini), b = iso(fim);
+      const n = pedidos.filter((p) => p.dataEntrada >= a && p.dataEntrada < b).reduce((s, p) => s + paresDoPedido(p), 0);
+      out.push({ semana: `${String(ini.getDate()).padStart(2, "0")}/${String(ini.getMonth() + 1).padStart(2, "0")}`, pares: n, atual: i === 0 });
+    }
+    return out;
+  }, [pedidos]);
+  const mediaSemanas = semanas.slice(0, 7).reduce((s, x) => s + x.pares, 0) / 7;
+
   const vendaPorId = Object.fromEntries(vendas.map((v) => [v.id, v]));
+  function telefoneDoPedido(p) {
+    const venda = p.vendaId ? vendaPorId[p.vendaId] : null;
+    const ficha = (venda?.clienteId && clientes.find((c) => c.id === venda.clienteId)) || clientes.find((c) => normalizarNome(c.nome) === normalizarNome(p.cliente));
+    return telefoneWhats(ficha?.telefone);
+  }
   // Vendas dos últimos 21 dias com pares que ainda não estão no controle.
   const limite = new Date(); limite.setDate(limite.getDate() - 21);
   const limiteIso = `${limite.getFullYear()}-${String(limite.getMonth() + 1).padStart(2, "0")}-${String(limite.getDate()).padStart(2, "0")}`;
@@ -2956,15 +3073,30 @@ function OperacionalTab({ pedidos, vendas, onMover, onEditar, onExcluir, onAdici
     .filter((v) => !v.assinaturaId && v.data >= limiteIso && paresDaVenda(v) > 0 && !noControle.has(v.id))
     .sort((a, b) => (a.data < b.data ? 1 : -1));
 
+  function LinhaPrazo({ p }) {
+    if (p.etapa === "entregue") return <span>Entregue em {formatDateBR(p.dataEntrega)}</span>;
+    const prazo = p.prazo || prazoPadrao(p.dataEntrada);
+    if (producaoDoPedido(p) === "pronto") return <span>prazo era {formatDateBR(prazo)}</span>;
+    const d = diasAtePrazo(p);
+    if (d < 0) return <span style={{ color: "var(--rust)", fontWeight: 700 }}>Atrasado {-d} dia{d === -1 ? "" : "s"} · prazo {formatDateBR(prazo)}</span>;
+    if (d === 0) return <span style={{ color: "#B8860B", fontWeight: 700 }}>Entrega hoje ({formatDateBR(prazo)})</span>;
+    return <span>Prazo {formatDateBR(prazo)} · falta{d === 1 ? "" : "m"} {d} dia{d === 1 ? "" : "s"}</span>;
+  }
+
   function Cartao({ p, cor }) {
     const venda = p.vendaId ? vendaPorId[p.vendaId] : null;
     const falta = venda ? faltaReceber(venda) : 0;
-    const dias = p.etapa === "terceirizado" && p.dataTerceirizado ? diasDesde(p.dataTerceirizado) : diasDesde(p.dataEntrada);
-    const alerta = p.etapa === "terceirizado" ? dias > 7 : p.etapa === "primestep" ? dias > 5 : false;
+    const prod = producaoDoPedido(p);
+    const idx = ETAPAS_PRODUCAO.findIndex((e) => e.id === prod);
+    const proxima = p.etapa !== "entregue" && p.etapa !== "terceirizado" ? ETAPAS_PRODUCAO[idx + 1] : null;
+    const atrasado = pedidoAtrasado(p);
+    const fone = telefoneDoPedido(p);
+    const diasFora = p.etapa === "terceirizado" && p.dataTerceirizado ? diasDesde(p.dataTerceirizado) : null;
     return (
-      <div style={{ border: "1px solid var(--paper-line)", borderLeft: `3px solid ${cor}`, borderRadius: 5, padding: "10px 12px", background: "#FFFDF8", display: "flex", flexDirection: "column", gap: 6, fontFamily: "Inter, sans-serif" }}>
+      <div style={{ border: `1px solid ${atrasado ? "var(--rust)" : "var(--paper-line)"}`, borderLeft: `3px solid ${atrasado ? "var(--rust)" : cor}`, borderRadius: 5, padding: "10px 12px", background: "#FFFDF8", display: "flex", flexDirection: "column", gap: 6, fontFamily: "Inter, sans-serif" }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
           <div>
+            {p.codigo && <div style={{ fontFamily: mono, fontSize: 11, color: "var(--muted)", fontWeight: 700, letterSpacing: "0.04em" }}>{p.codigo}</div>}
             <strong style={{ fontSize: 14, color: "var(--ink)" }}>{p.cliente}</strong>
             <span style={{ fontSize: 12, color: "var(--ink)", fontWeight: 600, marginLeft: 8 }}>{labelPares(paresDoPedido(p))}</span>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>{p.tenis}</div>
@@ -2974,63 +3106,106 @@ function OperacionalTab({ pedidos, vendas, onMover, onEditar, onExcluir, onAdici
             <button onClick={() => onExcluir(p.id)} title="Excluir" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--rust)", padding: 2 }}><Trash2 size={13} /></button>
           </div>
         </div>
-        <div style={{ fontSize: 11.5, color: alerta ? "var(--rust)" : "var(--muted)", fontWeight: alerta ? 600 : 400 }}>
-          {p.etapa === "entregue"
-            ? `Entregue em ${formatDateBR(p.dataEntrega)}`
-            : p.etapa === "terceirizado"
-            ? `No terceirizado há ${dias} dia${dias === 1 ? "" : "s"}${p.dataTerceirizado ? ` (desde ${formatDateBR(p.dataTerceirizado)})` : ""}`
-            : `Chegou em ${formatDateBR(p.dataEntrada)} · há ${dias} dia${dias === 1 ? "" : "s"}`}
+        {/* Linha do tempo das etapas */}
+        {p.etapa !== "entregue" && (
+          <div style={{ display: "flex", gap: 3 }}>
+            {ETAPAS_PRODUCAO.map((e, i) => (
+              <div key={e.id} title={e.label} style={{ flex: 1, height: 4, borderRadius: 2, background: i <= idx ? e.color : "var(--paper-line)" }} />
+            ))}
+          </div>
+        )}
+        <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+          {p.etapa === "terceirizado" ? (
+            <span style={{ color: diasFora > 7 ? "var(--rust)" : "var(--muted)", fontWeight: diasFora > 7 ? 600 : 400 }}>
+              No terceirizado há {diasFora ?? "?"} dia{diasFora === 1 ? "" : "s"} ·{" "}
+            </span>
+          ) : p.etapa !== "entregue" ? (
+            <span style={{ fontWeight: 600, color: ETAPAS_PRODUCAO[idx].color }}>{ETAPAS_PRODUCAO[idx].label} · </span>
+          ) : null}
+          <LinhaPrazo p={p} />
         </div>
         {p.observacoes && <div style={{ fontSize: 11.5, color: "var(--ink)", fontStyle: "italic" }}>{p.observacoes}</div>}
         {p.etapa !== "entregue" && falta > 0.009 && (
           <div style={{ fontSize: 12, color: "var(--rust)", fontWeight: 600 }}>Cobrar {formatBRL(falta)} na entrega</div>
         )}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 2 }}>
-          {p.etapa === "primestep" && <button style={btn(false)} onClick={() => onMover(p, "terceirizado")}>Mandei pro terceirizado</button>}
-          {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => onMover(p, "primestep")}>Voltou pra PrimeStep</button>}
-          {p.etapa !== "entregue" && <button style={btn(true)} onClick={() => onMover(p, "entregue")}>Entreguei ✓</button>}
+          {proxima && proxima.id !== "pronto" && <button style={btn(false)} onClick={() => onProducao(p, proxima.id)}>→ {proxima.curto}</button>}
+          {proxima && proxima.id === "pronto" && <button style={{ ...btn(false), borderColor: "var(--green)", color: "var(--green)" }} onClick={() => onProducao(p, "pronto")}>Ficou pronto ✓</button>}
+          {p.etapa === "primestep" && prod !== "pronto" && <button style={btn(false)} onClick={() => onMover(p, "terceirizado")}>Mandei pro terceirizado</button>}
+          {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => onProducao(p, "pronto")}>Voltou pronto</button>}
+          {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => onMover(p, "primestep")}>Voltou (falta terminar)</button>}
+          {p.etapa !== "entregue" && <button style={btn(prod === "pronto")} onClick={() => onMover(p, "entregue")}>Entreguei ✓</button>}
           {p.etapa === "entregue" && <button style={btn(false)} onClick={() => onMover(p, "primestep")}>Desfazer entrega</button>}
+          {fone && (
+            <a href={`https://wa.me/${fone}?text=${encodeURIComponent(recadoStatusPedido(p))}`} target="_blank" rel="noreferrer" style={{ ...btn(false), borderColor: "#25D366" }}>
+              Avisar cliente
+            </a>
+          )}
         </div>
       </div>
     );
   }
 
-  const Secao = ({ titulo, lista, cor, vazio }) => (
-    <LedgerCard style={{ padding: "14px 16px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-        <span style={{ width: 9, height: 9, borderRadius: "50%", background: cor }} />
-        <span style={rotulo}>{titulo}</span>
-        <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: "var(--ink)", fontWeight: 700 }}>{labelPares(somaP(lista))}</span>
-      </div>
-      {lista.length === 0 ? (
-        <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12.5, color: "var(--muted)" }}>{vazio}</div>
-      ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 8 }}>
-          {lista.map((p) => <Cartao key={p.id} p={p} cor={cor} />)}
-        </div>
-      )}
-    </LedgerCard>
+  const Grade = ({ lista, cor }) => (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 8 }}>
+      {lista.map((p) => <Cartao key={p.id} p={p} cor={cor} />)}
+    </div>
+  );
+  const Cabecalho = ({ titulo, lista, cor }) => (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+      <span style={{ width: 9, height: 9, borderRadius: "50%", background: cor }} />
+      <span style={rotulo}>{titulo}</span>
+      <span style={{ fontFamily: mono, fontSize: 12, color: "var(--ink)", fontWeight: 700 }}>{labelPares(somaP(lista))}</span>
+    </div>
   );
 
-  const resumo = [
-    ["Aqui na PrimeStep", somaP(aqui) + somaP(antigos), ETAPAS_PEDIDO[0].color],
-    ["No terceirizado", somaP(fora), ETAPAS_PEDIDO[1].color],
-    ["Entregues no mês", somaP(entreguesMes), ETAPAS_PEDIDO[2].color],
+  const kpis = [
+    { l: "Em produção", n: somaP(emProducao), c: "var(--ink)", sub: `${somaP(fora)} no terceirizado` },
+    { l: "Atrasados", n: somaP(atrasados), c: atrasados.length ? "var(--rust)" : "var(--ink)", sub: venceHoje.length ? `${somaP(venceHoje)} vence${somaP(venceHoje) === 1 ? "" : "m"} hoje` : "no prazo" },
+    { l: "Prontos p/ entregar", n: somaP(prontos), c: "var(--green)", sub: `${somaP(entreguesMes)} entregues no mês` },
   ];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {/* Painel do dono: números de hoje */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
-        {resumo.map(([l, n, c]) => (
-          <LedgerCard key={l} style={{ padding: "12px 12px", borderTop: `3px solid ${c}` }}>
-            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: "var(--muted)" }}>{l}</div>
-            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 22, fontWeight: 700, color: "var(--ink)" }}>{n}</div>
-            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11, color: "var(--muted)" }}>par{n === 1 ? "" : "es"}</div>
+        {kpis.map((k) => (
+          <LedgerCard key={k.l} style={{ padding: "12px 12px" }}>
+            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: "var(--muted)" }}>{k.l}</div>
+            <div style={{ fontFamily: mono, fontSize: 28, fontWeight: 700, color: k.c, lineHeight: 1.15 }}>{k.n}</div>
+            <div style={{ fontFamily: "Inter, sans-serif", fontSize: 10.5, color: "var(--muted)" }}>{k.sub}</div>
           </LedgerCard>
         ))}
       </div>
 
-      {foraDoControle.length > 0 && (
+      <LedgerCard style={{ padding: "14px 16px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+          <span style={rotulo}>Pares que entraram por semana</span>
+          <span style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: "var(--muted)" }}>
+            esta semana <strong style={{ color: "var(--ink)" }}>{semanas[7].pares}</strong> · média {mediaSemanas.toFixed(1).replace(".", ",")}
+          </span>
+        </div>
+        <div style={{ height: 120, marginTop: 8 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={semanas} margin={{ top: 4, right: 0, left: -28, bottom: 0 }}>
+              <XAxis dataKey="semana" tick={{ fontSize: 10, fill: "#8A8478" }} axisLine={false} tickLine={false} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#8A8478" }} axisLine={false} tickLine={false} />
+              <Tooltip formatter={(v) => [labelPares(v), "Entraram"]} labelFormatter={(l) => `Semana de ${l}`} />
+              <Bar dataKey="pares" radius={[3, 3, 0, 0]}>
+                {semanas.map((s) => <Cell key={s.semana} fill={s.atual ? "#17140F" : "#D9D3C7"} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </LedgerCard>
+
+      <input
+        type="search" value={busca} onChange={(e) => setBusca(e.target.value)}
+        placeholder="Buscar por código (PS-0012), cliente ou tênis"
+        style={{ ...inputStyle, background: "#FFFDF8" }}
+      />
+
+      {foraDoControle.length > 0 && !termo && (
         <LedgerCard style={{ padding: "14px 16px", border: "1px solid var(--rust)" }}>
           <div style={{ ...rotulo, color: "var(--rust)", marginBottom: 4 }}>Vendas recentes fora do controle ({foraDoControle.length})</div>
           <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12.5, color: "var(--muted)", marginBottom: 10 }}>
@@ -3040,7 +3215,7 @@ function OperacionalTab({ pedidos, vendas, onMover, onEditar, onExcluir, onAdici
             {foraDoControle.map((v) => (
               <div key={v.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: "1px solid var(--paper-line)", paddingBottom: 8, fontFamily: "Inter, sans-serif" }}>
                 <div style={{ fontSize: 13 }}>
-                  <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5, color: "var(--muted)", marginRight: 8 }}>{formatDateBR(v.data)}</span>
+                  <span style={{ fontFamily: mono, fontSize: 11.5, color: "var(--muted)", marginRight: 8 }}>{formatDateBR(v.data)}</span>
                   <strong>{v.cliente}</strong> · {labelPares(paresDaVenda(v))}
                   <div style={{ fontSize: 11.5, color: "var(--muted)" }}>{resumoServicos(v)}</div>
                 </div>
@@ -3055,18 +3230,43 @@ function OperacionalTab({ pedidos, vendas, onMover, onEditar, onExcluir, onAdici
         </LedgerCard>
       )}
 
-      <Secao titulo="Aqui na PrimeStep" lista={[...antigos, ...aqui]} cor={ETAPAS_PEDIDO[0].color} vazio="Nenhum par aqui agora." />
-      <Secao titulo="No terceirizado" lista={fora} cor={ETAPAS_PEDIDO[1].color} vazio="Nenhum par no terceirizado." />
+      {atrasados.length > 0 && (
+        <LedgerCard style={{ padding: "14px 16px", border: "1px solid var(--rust)" }}>
+          <Cabecalho titulo="Atrasados — resolver primeiro" lista={atrasados} cor="var(--rust)" />
+          <Grade lista={atrasados} cor="var(--rust)" />
+        </LedgerCard>
+      )}
+
+      {/* Linha de produção: uma coluna por etapa */}
+      {ETAPAS_PRODUCAO.map((e) => {
+        const lista = aqui.filter((p) => producaoDoPedido(p) === e.id && !(e.id !== "pronto" && pedidoAtrasado(p)));
+        if (!lista.length && e.id !== "fila") return null;
+        return (
+          <LedgerCard key={e.id} style={{ padding: "14px 16px" }}>
+            <Cabecalho titulo={e.label} lista={lista} cor={e.color} />
+            {lista.length ? <Grade lista={lista} cor={e.color} /> : (
+              <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12.5, color: "var(--muted)" }}>{termo ? "Nada encontrado aqui." : "Nenhum par na fila."}</div>
+            )}
+          </LedgerCard>
+        );
+      })}
+
+      {fora.filter((p) => !pedidoAtrasado(p)).length > 0 && (
+        <LedgerCard style={{ padding: "14px 16px" }}>
+          <Cabecalho titulo="No terceirizado" lista={fora.filter((p) => !pedidoAtrasado(p))} cor={ETAPAS_PEDIDO[1].color} />
+          <Grade lista={fora.filter((p) => !pedidoAtrasado(p))} cor={ETAPAS_PEDIDO[1].color} />
+        </LedgerCard>
+      )}
 
       <LedgerCard style={{ padding: "14px 16px" }}>
         <button onClick={() => setVerEntregues((x) => !x)} style={{ border: "none", background: "none", padding: 0, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ width: 9, height: 9, borderRadius: "50%", background: ETAPAS_PEDIDO[2].color }} />
           <span style={rotulo}>Entregues ({entregues.length})</span>
-          <span style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--muted)", textDecoration: "underline" }}>{verEntregues ? "esconder" : "ver"}</span>
+          <span style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: "var(--muted)", textDecoration: "underline" }}>{verEntregues || termo ? "esconder" : "ver"}</span>
         </button>
-        {verEntregues && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 8, marginTop: 10 }}>
-            {entregues.slice(0, 30).map((p) => <Cartao key={p.id} p={p} cor={ETAPAS_PEDIDO[2].color} />)}
+        {(verEntregues || (termo && entregues.length > 0)) && (
+          <div style={{ marginTop: 10 }}>
+            <Grade lista={entregues.slice(0, 30)} cor={ETAPAS_PEDIDO[2].color} />
           </div>
         )}
       </LedgerCard>
@@ -3475,7 +3675,7 @@ function PrimeStepApp() {
       persistVendas(exists ? vendas.map((v) => (v.id === entry.id ? entry : v)) : [entry, ...vendas], { type: "upsert", item: entry });
       // Venda nova com pares: entra no controle do Operacional, no lugar onde o tênis está.
       if (!exists && ondeEsta && !entry.assinaturaId && paresDaVenda(entry) > 0) {
-        const novo = pedidoDaVenda(entry, ondeEsta);
+        const novo = pedidoDaVenda(entry, ondeEsta, proximoCodigo(pedidos));
         persistPedidos([novo, ...pedidos], { type: "upsert", item: novo });
       }
     } else if (modal.type === "despesa") {
@@ -3486,6 +3686,7 @@ function PrimeStepApp() {
       persistAssinaturas(exists ? assinaturas.map((a) => (a.id === entry.id ? entry : a)) : [entry, ...assinaturas], { type: "upsert", item: entry });
     } else if (modal.type === "pedido") {
       const exists = pedidos.some((p) => p.id === entry.id);
+      if (!entry.codigo) entry = { ...entry, codigo: proximoCodigo(pedidos) };
       persistPedidos(exists ? pedidos.map((p) => (p.id === entry.id ? entry : p)) : [entry, ...pedidos], { type: "upsert", item: entry });
     }
     setModal(null);
@@ -3503,8 +3704,13 @@ function PrimeStepApp() {
       });
     }
   }
+  function moverProducaoPedido(pedido, producao) {
+    const atualizado = { ...pedido, producao, etapa: pedido.etapa === "terceirizado" && producao !== "fila" ? "primestep" : pedido.etapa };
+    if (atualizado.etapa === "primestep" && pedido.etapa === "terceirizado") atualizado.dataTerceirizado = null;
+    persistPedidos(pedidos.map((p) => (p.id === pedido.id ? atualizado : p)), { type: "upsert", item: atualizado });
+  }
   function adicionarVendaAoControle(v, etapa) {
-    const novo = pedidoDaVenda(v, etapa);
+    const novo = pedidoDaVenda(v, etapa, proximoCodigo(pedidos));
     persistPedidos([novo, ...pedidos], { type: "upsert", item: novo });
   }
   async function registrarPagamentoEntregador(nome, valor) {
@@ -3592,6 +3798,7 @@ function PrimeStepApp() {
       ...pedido, etapa: novaEtapaId,
       dataEntrega: novaEtapaId === "entregue" ? todayStr() : null,
       dataTerceirizado: novaEtapaId === "terceirizado" ? pedido.dataTerceirizado || todayStr() : novaEtapaId === "primestep" ? null : pedido.dataTerceirizado,
+      producao: novaEtapaId === "entregue" ? "pronto" : pedido.etapa === "entregue" ? "pronto" : pedido.producao,
     };
     persistPedidos(pedidos.map((p) => (p.id === pedido.id ? atualizado : p)), { type: "upsert", item: atualizado });
   }
@@ -4630,7 +4837,9 @@ function PrimeStepApp() {
               <OperacionalTab
                 pedidos={pedidos}
                 vendas={vendas}
+                clientes={clientes}
                 onMover={moverEtapaPedido}
+                onProducao={moverProducaoPedido}
                 onEditar={(p) => setModal({ type: "pedido", initial: p })}
                 onExcluir={deletePedido}
                 onAdicionarVenda={adicionarVendaAoControle}
