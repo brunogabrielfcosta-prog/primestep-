@@ -94,6 +94,7 @@ const ENTREGADOR_PADRAO = "Gabriel";
 const ENTREGADORES = [
   { nome: "Gabriel", valorCorrida: null },
   { nome: "Kauã", valorCorrida: 20 }, // de carro
+  { nome: "VIP Entregas", valorCorrida: null }, // empresa de entregas; valor varia por corrida
 ];
 const TERCEIRIZADOS = ["Sapataria do Futuro", "Sapataria América"];
 const CATEGORIAS_DESPESA = ["Produtos e insumos", "Entregas", "Tráfego pago", "Aluguel", "Salários", "Marketing", "Impostos", "Equipamentos", "Outros"];
