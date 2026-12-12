@@ -1,5 +1,9 @@
 // Orçamento em PDF a partir de uma venda do sistema, para mandar ao cliente pelo WhatsApp.
 import React, { useMemo, useState } from "react";
+import imgTopo from "./assets/orcamento/topo.jpg";
+import imgBeneficios from "./assets/orcamento/beneficios.jpg";
+import imgRodape from "./assets/orcamento/rodape.jpg";
+import imgCalc from "./assets/orcamento/calculadora.jpg";
 // O QR Code do Pix usa a biblioteca "qrcode" (carregada só na hora de gerar o PDF).
 
 const CHAVE_PREFS = "ps-orcamento-prefs";
@@ -162,122 +166,156 @@ function montarPDF({ v, numero, cond, descricoes, pix }, jsPDF) {
 }
 
 
-// ---------- Imagem (PNG) do orçamento: aparece direto na conversa do WhatsApp ----------
+// ---------- Imagem (PNG) do orçamento, no modelo da arte da PrimeStep ----------
+// Topo, faixa de benefícios e rodapé vêm da arte original; o meio é montado com os dados da venda.
+function carregarImg(src) { return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; }); }
+async function carregarFontes() {
+  if (!document.getElementById("fonte-montserrat")) {
+    const l = document.createElement("link"); l.id = "fonte-montserrat"; l.rel = "stylesheet";
+    l.href = "https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap";
+    document.head.appendChild(l);
+  }
+  try { await Promise.race([Promise.all(["900 40px Montserrat", "800 40px Montserrat", "700 30px Montserrat", "600 24px Montserrat", "500 22px Montserrat"].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 4000))]); } catch (e) { /* usa a fonte do sistema */ }
+}
+
 async function montarImagem({ v, numero, cond, descricoes, pix }) {
   const N = numerosDaVenda(v);
-  try { await Promise.all(["800 40px Manrope", "700 30px Inter", "400 24px Inter"].map((f) => document.fonts.load(f))); } catch (e) { /* usa a fonte do sistema */ }
-  const W = 1080, P = 64, CW = W - 2 * P;
-  const cv = document.createElement("canvas"); cv.width = W; cv.height = 5000;
+  const [topo, beneficios, rodape, calc] = await Promise.all([carregarImg(imgTopo), carregarImg(imgBeneficios), carregarImg(imgRodape), carregarImg(imgCalc), carregarFontes()]);
+  const W = 1063, X0 = 38, X1 = 1025, BW = X1 - X0;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = 6000;
   const c = cv.getContext("2d");
-  const INK = "#111111", MUT = "#6E6E68", LINE = "#D4D4CE", BG = "#F5F5F2", WH = "#FFFFFF";
-  const T = (s, x, y, { f = "400 26px Inter, Arial, sans-serif", cor = INK, al = "left", esp = 0 } = {}) => {
-    c.font = f; c.fillStyle = cor; c.textAlign = al; c.textBaseline = "alphabetic";
-    if (!esp) { c.fillText(s, x, y); return c.measureText(s).width; }
-    let w = 0; for (const ch of s) w += c.measureText(ch).width + esp;
-    let xx = al === "right" ? x - w : x; c.textAlign = "left";
+  const PRETO = "#0B0A09", BEGE = "#EED9BE", BEGE2 = "#D9C2A3", CINZA = "#BDB5AA", BRANCO = "#FFFFFF", VERM = "#D0312D";
+  const MS = (peso, px) => `${peso} ${px}px Montserrat, "Arial Black", Arial, sans-serif`;
+  const T = (s, x, y, { f = MS(600, 26), cor = PRETO, al = "left", esp = 0 } = {}) => {
+    c.font = f; c.fillStyle = cor; c.textBaseline = "alphabetic";
+    if (!esp) { c.textAlign = al; c.fillText(s, x, y); return c.measureText(s).width; }
+    c.textAlign = "left"; let w = 0; for (const ch of s) w += c.measureText(ch).width + esp; w -= esp;
+    let xx = al === "right" ? x - w : al === "center" ? x - w / 2 : x;
     for (const ch of s) { c.fillText(ch, xx, y); xx += c.measureText(ch).width + esp; }
     return w;
   };
+  const larg = (s, f) => { c.font = f; return c.measureText(s).width; };
+  const caber = (s, w, peso, px, min) => { let p = px; while (p > min && larg(s, MS(peso, p)) > w) p -= 2; return MS(peso, p); };
   const quebra = (s, w, f) => { c.font = f; const out = []; let l = ""; String(s || "").split(/\s+/).forEach((p) => { const t = l ? l + " " + p : p; if (c.measureText(t).width > w && l) { out.push(l); l = p; } else l = t; }); if (l) out.push(l); return out; };
-  const rr = (x, y, w, h, r, fill, stroke) => { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = 2; c.stroke(); } };
-  const ROT = "700 19px Inter, Arial, sans-serif";
+  const rr = (x, y, w, h, r, fill, stroke, lw = 3) => { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw; c.stroke(); } };
+  const riscado = (s, x, y, f, cor, al = "left") => { const w = T(s, x, y, { f, cor, al }); const x0 = al === "right" ? x - w : x; c.strokeStyle = VERM; c.lineWidth = 3; c.beginPath(); c.moveTo(x0 - 2, y - 9); c.lineTo(x0 + w + 2, y - 11); c.stroke(); return w; };
 
-  c.fillStyle = BG; c.fillRect(0, 0, W, cv.height);
-  // Logo
-  c.font = "800 50px Manrope, Inter, Arial, sans-serif"; const lw = c.measureText("primestep").width;
-  c.strokeStyle = INK; c.lineWidth = 3.5; c.strokeRect(P, 56, lw + 44, 74);
-  T("primestep", P + 22, 108, { f: "800 50px Manrope, Inter, Arial, sans-serif" });
-  T("PREMIUM SNEAKER CARE", P + 2, 162, { f: "500 15px Inter, Arial, sans-serif", esp: 5 });
-  T("ORÇAMENTO", W - P, 78, { f: ROT, cor: MUT, al: "right", esp: 2 });
-  T(numero, W - P, 116, { f: "700 32px Inter, Arial, sans-serif", al: "right" });
-  T("Emitido em " + fmtData(cond.emissao), W - P, 152, { f: "400 22px Inter, Arial, sans-serif", cor: MUT, al: "right" });
+  // Fundo bege como o da arte
+  const g = c.createLinearGradient(0, 0, W, 0); g.addColorStop(0, "#FCE7D2"); g.addColorStop(0.55, "#FDEBD9"); g.addColorStop(1, "#F8DBBE");
+  c.fillStyle = g; c.fillRect(0, 0, W, cv.height);
+  c.drawImage(topo, 0, 0);
+  let y = 175 + 72;
 
-  let y = 262;
-  T("Seu orçamento", P, y, { f: "800 76px Manrope, Inter, Arial, sans-serif" });
-  y += 50; T("Para " + v.cliente, P, y, { f: "500 30px Inter, Arial, sans-serif", cor: MUT });
-  y += 44;
-
-  // Ficha
-  const F = [["Pares", cond.pares ? String(cond.pares) : ""], ["Prazo de entrega", cond.prazo ? "até " + fmtData(cond.prazo) : ""], ["Válido até", fmtData(cond.validade)]].filter((f) => f[1]);
-  if (F.length) {
-    rr(P, y, CW, 118, 20, WH, LINE);
-    const cw = CW / F.length;
-    F.forEach(([a, b], i) => { const x = P + 32 + i * cw; T(a.toUpperCase(), x, y + 46, { f: ROT, cor: MUT, esp: 1.5 }); T(b, x, y + 88, { f: "700 32px Inter, Arial, sans-serif" }); });
-    y += 150;
-  }
-
-  // Itens
-  T("SERVIÇOS", P, y + 10, { f: ROT, cor: MUT, esp: 2 }); y += 30;
-  rr(P, y, CW, 10, 0, null, null);
-  const fNome = "700 32px Inter, Arial, sans-serif", fDesc = "400 23px Inter, Arial, sans-serif";
-  const itens = N.itens.length ? N.itens : [{ servico: "Serviço", quantidade: 1, valor: N.subtotal }];
-  const alturas = itens.map((it) => { const d = quebra(descricoes[it.servico] || "", CW - 64, fDesc).slice(0, 3); return { d, h: 74 + d.length * 32 }; });
-  rr(P, y, CW, alturas.reduce((s, a) => s + a.h, 0) + 8, 20, WH, LINE);
-  y += 4;
-  itens.forEach((it, i) => {
-    const { d, h } = alturas[i];
-    const nw = T(it.servico, P + 32, y + 52, { f: fNome });
-    if (it.quantidade > 1) T("x" + it.quantidade, P + 32 + nw + 14, y + 52, { f: "600 26px Inter, Arial, sans-serif", cor: MUT });
-    T(brl(it.valor), W - P - 32, y + 52, { f: fNome, al: "right" });
-    d.forEach((l, k) => T(l, P + 32, y + 88 + k * 32, { f: fDesc, cor: MUT }));
-    y += h;
-    if (i < itens.length - 1) { c.fillStyle = LINE; c.fillRect(P + 32, y, CW - 64, 2); }
-  });
+  // Título
+  T("ORÇAMENTO PERSONALIZADO", W / 2, y, { f: caber("ORÇAMENTO PERSONALIZADO", BW - 20, 900, 60, 40), al: "center" });
+  y += 46;
+  const sw = T("SERVIÇOS CONTRATADOS", W / 2, y, { f: MS(600, 32), al: "center", esp: 4 });
+  c.fillStyle = PRETO; c.fillRect(X0 + 14, y - 11, (W - sw) / 2 - X0 - 34, 2.5); c.fillRect(W / 2 + sw / 2 + 20, y - 11, (W - sw) / 2 - X0 - 34, 2.5);
   y += 30;
 
-  // Totais
+  // Cliente
+  const ch = 82;
+  rr(X0 + 12, y, BW - 24, ch, 16, BRANCO, PRETO, 3);
+  c.save(); c.beginPath(); if (c.roundRect) c.roundRect(X0 + 12, y, BW - 24, ch, 16); else c.rect(X0 + 12, y, BW - 24, ch, 16); c.clip();
+  c.fillStyle = PRETO; c.fillRect(X0 + 12, y, 304, ch); c.restore();
+  c.fillStyle = BRANCO; c.beginPath(); c.arc(X0 + 78, y + 30, 13, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.moveTo(X0 + 55, y + 64); c.quadraticCurveTo(X0 + 55, y + 45, X0 + 78, y + 45); c.quadraticCurveTo(X0 + 101, y + 45, X0 + 101, y + 64); c.closePath(); c.fill();
+  T("Cliente:", X0 + 128, y + 53, { f: MS(700, 34), cor: BRANCO });
+  T(v.cliente, X0 + 316 + (BW - 24 - 304) / 2 - 2, y + 57, { f: caber(v.cliente, BW - 24 - 304 - 40, 700, 48, 28), al: "center" });
+  y += ch + 24;
+
+  // Serviços (sem a taxa de entrega, que tem o próprio bloco)
+  const ehTaxa = (it) => /taxa de entrega|frete|busca/i.test(it.servico);
+  const taxa = N.itens.filter(ehTaxa).reduce((s, it) => s + it.valor, 0);
+  const servicos = N.itens.filter((it) => !ehTaxa(it));
+  const lista = servicos.length ? servicos : [{ servico: "Serviço", quantidade: 1, valor: N.subtotal - taxa }];
+  const fNome = MS(800, 34), fDesc = MS(500, 21);
+  const linhas = lista.map((it) => { const d = quebra(descricoes[it.servico] || "", BW - 120, fDesc).slice(0, 2); return { it, d, h: 66 + d.length * 28 + 18 }; });
+  const sh = 74 + linhas.reduce((s, l) => s + l.h, 0) + 10;
+  rr(X0, y, BW, sh, 26, PRETO);
+  // fita bege do título, como o "3 PARES POR" da arte
+  const ft = `${lista.reduce((s, it) => s + (Number(it.quantidade) || 1), 0) > 1 && cond.pares ? cond.pares + " PAR" + (cond.pares > 1 ? "ES" : "") + " · " : ""}SERVIÇOS`;
+  const fw = larg(ft, MS(800, 30)) + 64;
+  c.fillStyle = BEGE; c.beginPath(); c.moveTo(X0 + 34, y + 20); c.lineTo(X0 + 34 + fw, y + 16); c.lineTo(X0 + 26 + fw, y + 40); c.lineTo(X0 + 34 + fw, y + 64); c.lineTo(X0 + 34, y + 62); c.lineTo(X0 + 42, y + 40); c.closePath(); c.fill();
+  T(ft, X0 + 66, y + 52, { f: MS(800, 30) });
+  let yy = y + 74;
+  linhas.forEach(({ it, d, h }, i) => {
+    const vw = larg(brl(it.valor), MS(800, 36));
+    const nw = T(it.servico, X0 + 40, yy + 46, { f: caber(it.servico, BW - 140 - vw, 800, 34, 24), cor: BRANCO });
+    if (it.quantidade > 1) T("x" + it.quantidade, X0 + 40 + nw + 14, yy + 46, { f: MS(700, 28), cor: BEGE });
+    T(brl(it.valor), X1 - 40, yy + 46, { f: MS(800, 36), cor: BRANCO, al: "right" });
+    d.forEach((l, k) => T(l, X0 + 40, yy + 80 + k * 28, { f: fDesc, cor: CINZA }));
+    yy += h;
+    if (i < linhas.length - 1) { c.fillStyle = "#2E2B28"; c.fillRect(X0 + 40, yy - 6, BW - 80, 2); }
+  });
+  y += sh + 22;
+
+  // Taxa + total
+  const th = N.desconto > 0 ? 150 : 128;
+  rr(X0, y, BW, th, 26, PRETO);
+  c.drawImage(calc, X0 + 32, y + (th - 92) / 2, 96, 92);
+  c.fillStyle = "#3A3733"; c.fillRect(X0 + 168, y + 22, 2, th - 44); c.fillRect(X0 + 580, y + 22, 2, th - 44);
+  const meioX = X0 + 374;
+  if (taxa > 0) {
+    T("TAXA DE BUSCA E ENTREGA", meioX, y + th / 2 - 14, { f: MS(600, 22), cor: BRANCO, al: "center" });
+    T(brl(taxa), meioX, y + th / 2 + 34, { f: MS(900, 46), cor: BRANCO, al: "center" });
+  } else {
+    T("PRAZO DE ENTREGA", meioX, y + th / 2 - 14, { f: MS(600, 22), cor: BRANCO, al: "center" });
+    T(cond.prazo ? "até " + fmtData(cond.prazo).slice(0, 5) : "a combinar", meioX, y + th / 2 + 34, { f: MS(900, 44), cor: BRANCO, al: "center" });
+  }
+  const totX = X1 - 40;
+  T("TOTAL DO ORÇAMENTO:", totX, y + 44, { f: MS(600, 24), cor: BRANCO, al: "right" });
   if (N.desconto > 0) {
-    T("Subtotal", P + 32, y + 26, { f: "400 26px Inter, Arial, sans-serif", cor: MUT }); T(brl(N.subtotal), W - P - 32, y + 26, { f: "500 26px Inter, Arial, sans-serif", al: "right" }); y += 42;
-    T("Desconto", P + 32, y + 26, { f: "400 26px Inter, Arial, sans-serif", cor: MUT }); T("- " + brl(N.desconto), W - P - 32, y + 26, { f: "500 26px Inter, Arial, sans-serif", al: "right" }); y += 50;
+    const dw = larg(brl(N.subtotal), MS(600, 24));
+    riscado(brl(N.subtotal), totX - 60, y + 80, MS(600, 24), BRANCO, "right");
+    T("DE", totX - 60 - dw - 14, y + 80, { f: MS(800, 24), cor: BRANCO, al: "right" });
+    const pw = T(brl(N.total), totX, y + 128, { f: MS(900, 46), cor: BRANCO, al: "right" });
+    T("POR", totX - pw - 14, y + 126, { f: MS(800, 28), cor: BEGE, al: "right" });
+  } else {
+    T(brl(N.total), totX, y + 100, { f: MS(900, 52), cor: BRANCO, al: "right" });
   }
-  rr(P, y, CW, 124, 20, INK);
-  T("TOTAL", P + 36, y + 74, { f: "700 22px Inter, Arial, sans-serif", cor: "#CFCFCA", esp: 3 });
-  T(brl(N.total), W - P - 36, y + 84, { f: "800 64px Manrope, Inter, Arial, sans-serif", cor: WH, al: "right" });
-  y += 124;
+  y += th + 22;
+
+  // Sinal pago
   if (N.pago > 0) {
-    y += 20;
-    if (N.falta > 0) {
-      T("Sinal já pago", P + 32, y + 26, { f: "400 26px Inter, Arial, sans-serif", cor: MUT }); T(brl(N.pago), W - P - 32, y + 26, { f: "500 26px Inter, Arial, sans-serif", al: "right" }); y += 42;
-      T("Falta pagar", P + 32, y + 26, { f: "700 28px Inter, Arial, sans-serif" }); T(brl(N.falta), W - P - 32, y + 26, { f: "700 28px Inter, Arial, sans-serif", al: "right" }); y += 30;
-    } else { T("Pagamento confirmado", P + 32, y + 26, { f: "700 26px Inter, Arial, sans-serif" }); y += 30; }
+    rr(X0, y, BW, 64, 32, BEGE);
+    const tx = N.falta > 0 ? `SINAL PAGO ${brl(N.pago)}   ·   FALTA ${brl(N.falta)}` : "PAGAMENTO CONFIRMADO";
+    T(tx, W / 2, y + 42, { f: MS(800, 26), al: "center" });
+    y += 64 + 22;
   }
-  y += 40;
 
   // Pix
   if (pix) {
-    const q = 300, bh = q + 48;
-    rr(P, y, CW, bh, 20, WH, INK);
-    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = pix.qr; });
-    c.imageSmoothingEnabled = false; c.drawImage(im, P + 24, y + 24, q, q); c.imageSmoothingEnabled = true;
-    const tx = P + q + 64;
-    T("PAGUE COM PIX", tx, y + 66, { f: ROT, cor: MUT, esp: 2 });
-    T(brl(pix.valor), tx, y + 128, { f: "800 56px Manrope, Inter, Arial, sans-serif" });
-    T("CHAVE PIX (CNPJ)", tx, y + 186, { f: ROT, cor: MUT, esp: 2 });
-    T(cnpjFormatado(PIX_CNPJ), tx, y + 226, { f: "700 32px Inter, Arial, sans-serif" });
-    quebra("Abra o app do banco, escolha Pix e aponte a câmera para o QR Code.", W - P - 32 - tx, "400 22px Inter, Arial, sans-serif").slice(0, 2)
-      .forEach((l, k) => T(l, tx, y + 276 + k * 30, { f: "400 22px Inter, Arial, sans-serif", cor: MUT }));
-    y += bh + 40;
+    const q = 270, ph = q + 56;
+    rr(X0, y, BW, ph, 26, PRETO);
+    rr(X0 + 28, y + 28, q, q, 14, BRANCO);
+    const qr = await carregarImg(pix.qr);
+    c.imageSmoothingEnabled = false; c.drawImage(qr, X0 + 40, y + 40, q - 24, q - 24); c.imageSmoothingEnabled = true;
+    const tx = X0 + q + 64;
+    const lw = larg("PAGUE COM PIX", MS(800, 26)) + 48;
+    c.fillStyle = BEGE; c.beginPath(); c.moveTo(tx, y + 36); c.lineTo(tx + lw, y + 32); c.lineTo(tx + lw - 8, y + 54); c.lineTo(tx + lw, y + 76); c.lineTo(tx, y + 74); c.lineTo(tx + 8, y + 54); c.closePath(); c.fill();
+    T("PAGUE COM PIX", tx + 24, y + 64, { f: MS(800, 26) });
+    T(brl(pix.valor), tx, y + 148, { f: MS(900, 64), cor: BRANCO });
+    T("CHAVE PIX (CNPJ)", tx, y + 200, { f: MS(600, 20), cor: CINZA, esp: 1.5 });
+    T(cnpjFormatado(PIX_CNPJ), tx, y + 240, { f: MS(800, 34), cor: BRANCO });
+    quebra("Abra o app do banco, escolha Pix e leia o QR Code ou use a chave CNPJ.", X1 - 30 - tx, MS(500, 20)).slice(0, 2)
+      .forEach((l, k) => T(l, tx, y + 280 + k * 26, { f: MS(500, 20), cor: CINZA }));
+    y += ph + 22;
   }
 
-  // Condições
-  [["Forma de pagamento", cond.pagamento], ["Observações", cond.obs]].filter((x) => String(x[1] || "").trim()).forEach(([a, b]) => {
-    T(a.toUpperCase(), P, y + 10, { f: ROT, cor: MUT, esp: 2 }); y += 20;
-    quebra(b, CW, "400 27px Inter, Arial, sans-serif").forEach((l) => { y += 38; T(l, P, y, { f: "400 27px Inter, Arial, sans-serif" }); });
-    y += 34;
-  });
+  // Prazo, validade e condições
+  const info = [cond.prazo && taxa > 0 ? "Entrega até " + fmtData(cond.prazo) : null, "Válido até " + fmtData(cond.validade), String(cond.pagamento || "").trim() ? "Pagamento: " + cond.pagamento.trim() : null].filter(Boolean).join("   ·   ");
+  quebra(info, BW - 20, MS(600, 24)).forEach((l) => { y += 8; T(l, W / 2, y + 22, { f: MS(600, 24), al: "center" }); y += 30; });
+  if (String(cond.obs || "").trim()) quebra(cond.obs.trim(), BW - 20, MS(500, 22)).forEach((l) => { y += 4; T(l, W / 2, y + 22, { f: MS(500, 22), cor: "#4A4540", al: "center" }); y += 28; });
+  y += 18;
 
-  // Rodapé
-  y += 6;
-  const fl = quebra("Para aprovar, é só responder esta mensagem. A gente combina a coleta e cuida do resto.", CW - 72, "700 30px Inter, Arial, sans-serif");
-  const fh = fl.length * 42 + 96;
-  rr(P, y, CW, fh, 20, INK);
-  fl.forEach((l, k) => T(l, P + 36, y + 58 + k * 42, { f: "700 30px Inter, Arial, sans-serif", cor: WH }));
-  T("@primestepsneakers", P + 36, y + fh - 30, { f: "500 23px Inter, Arial, sans-serif", cor: "#CFCFCA" });
-  y += fh + P;
+  // Benefícios e rodapé da arte
+  c.drawImage(beneficios, 0, y); y += beneficios.height;
+  c.drawImage(rodape, 0, y); y += rodape.height;
 
   const out = document.createElement("canvas"); out.width = W; out.height = Math.ceil(y);
   out.getContext("2d").drawImage(cv, 0, 0);
-  return await new Promise((ok) => out.toBlob(ok, "image/png"));
+  return await new Promise((ok) => out.toBlob(ok, "image/jpeg", 0.92));
 }
 
 const S = {
@@ -337,7 +375,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
       const dados = { v, numero, descricoes, pix, cond: { emissao, validade, prazo, pagamento, obs, pares } };
       if (tipo === "imagem") {
         const blob = await montarImagem(dados);
-        setPdf(new File([blob], nomeArquivo.replace(/\.pdf$/, ".png"), { type: "image/png" }));
+        setPdf(new File([blob], nomeArquivo.replace(/\.pdf$/, ".jpg"), { type: "image/jpeg" }));
       } else {
         const { jsPDF } = await import("jspdf");
         setPdf(new File([montarPDF(dados, jsPDF).output("blob")], nomeArquivo, { type: "application/pdf" }));
@@ -345,7 +383,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
     } catch (e) { setErro("Não consegui montar o orçamento. Tente de novo."); }
     setGerando(false);
   }
-  const ehImagem = pdf && pdf.type === "image/png";
+  const ehImagem = pdf && pdf.type === "image/jpeg";
   const [previa, setPrevia] = useState(null);
   React.useEffect(() => { if (!ehImagem) { setPrevia(null); return; } const u = URL.createObjectURL(pdf); setPrevia(u); return () => URL.revokeObjectURL(u); }, [pdf]);
   const podeCompartilhar = pdf && typeof navigator !== "undefined" && navigator.canShare && navigator.canShare({ files: [pdf] });
