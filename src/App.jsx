@@ -3,6 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { Plus, Trash2, Pencil, X, TrendingUp, TrendingDown, Wallet, Check, Clock, Download, Upload, Calendar, ShoppingBag } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 import ControlePessoal from "./ControlePessoal.jsx";
+import { RelatorioModal, carregarRelatorios } from "./Relatorio.jsx";
 
 // Conexão com o banco de dados da Prime Step (Supabase).
 // A chave abaixo é a chave pública ("anon"), feita para ser usada no navegador.
@@ -3016,6 +3017,14 @@ function ResumoDoMes({ vendas, despesas, clientes, mesKey, mesLabel, alvo }) {
 function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, onEditar, onExcluir, onAdicionarVenda }) {
   const [verEntregues, setVerEntregues] = useState(false);
   const [busca, setBusca] = useState("");
+  // Relatórios de antes e depois: quais pedidos já têm e qual está aberto.
+  const [relatorios, setRelatorios] = useState({});
+  const [relAberto, setRelAberto] = useState(null);
+  const atualizarRelatorios = useCallback(() => { carregarRelatorios(supabase).then(setRelatorios); }, []);
+  useEffect(() => { atualizarRelatorios(); }, [atualizarRelatorios]);
+  // Ao marcar pronto/entregue, já abre o relatório se ele ainda não foi enviado.
+  const abrirRelatorio = (p, aviso = "") => setRelAberto({ p, aviso });
+  const sugerirRelatorio = (p, aviso) => { if (!relatorios[p.id]?.enviado) abrirRelatorio(p, aviso); };
   const rotulo = { fontFamily: "Inter, sans-serif", fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--muted)", fontWeight: 600 };
   const mono = "'JetBrains Mono', monospace";
   const btn = (primario) => ({
@@ -3131,11 +3140,14 @@ function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, o
         )}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 2 }}>
           {proxima && proxima.id !== "pronto" && <button style={btn(false)} onClick={() => onProducao(p, proxima.id)}>→ {proxima.curto}</button>}
-          {proxima && proxima.id === "pronto" && <button style={{ ...btn(false), borderColor: "var(--green)", color: "var(--green)" }} onClick={() => onProducao(p, "pronto")}>Ficou pronto ✓</button>}
+          {proxima && proxima.id === "pronto" && <button style={{ ...btn(false), borderColor: "var(--green)", color: "var(--green)" }} onClick={() => { onProducao(p, "pronto"); sugerirRelatorio(p, "Par pronto! Aproveite para tirar as fotos de depois e montar o relatório."); }}>Ficou pronto ✓</button>}
           {p.etapa === "primestep" && prod !== "pronto" && <button style={btn(false)} onClick={() => onMover(p, "terceirizado")}>Mandei pro terceirizado</button>}
-          {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => onProducao(p, "pronto")}>Voltou pronto</button>}
+          {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => { onProducao(p, "pronto"); sugerirRelatorio(p, "Voltou pronto! Tire as fotos de depois e monte o relatório."); }}>Voltou pronto</button>}
           {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => onMover(p, "primestep")}>Voltou (falta terminar)</button>}
-          {p.etapa !== "entregue" && <button style={btn(prod === "pronto")} onClick={() => onMover(p, "entregue")}>Entreguei ✓</button>}
+          {p.etapa !== "entregue" && <button style={btn(prod === "pronto")} onClick={() => { onMover(p, "entregue"); sugerirRelatorio(p, "Entregue! Falta mandar o relatório de antes e depois para o cliente."); }}>Entreguei ✓</button>}
+          <button style={{ ...btn(false), ...(relatorios[p.id]?.enviado ? { borderColor: "var(--green)", color: "var(--green)" } : {}) }} onClick={() => abrirRelatorio(p)}>
+            {relatorios[p.id]?.enviado ? "Antes e depois ✓" : relatorios[p.id] ? "Antes e depois (rascunho)" : "Antes e depois"}
+          </button>
           {p.etapa === "entregue" && <button style={btn(false)} onClick={() => onMover(p, "primestep")}>Desfazer entrega</button>}
           {fone && (
             <a href={`https://wa.me/${fone}?text=${encodeURIComponent(recadoStatusPedido(p))}`} target="_blank" rel="noreferrer" style={{ ...btn(false), borderColor: "#25D366" }}>
@@ -3166,8 +3178,22 @@ function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, o
     { l: "Prontos p/ entregar", n: somaP(prontos), c: "var(--green)", sub: `${somaP(entreguesMes)} entregues no mês` },
   ];
 
+  const relVenda = relAberto?.p.vendaId ? vendaPorId[relAberto.p.vendaId] : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {relAberto && (
+        <RelatorioModal
+          key={relAberto.p.id}
+          supabase={supabase}
+          pedido={relAberto.p}
+          nPares={paresDoPedido(relAberto.p)}
+          servicoSugerido={relVenda ? resumoServicos(relVenda) : ""}
+          telefone={telefoneDoPedido(relAberto.p)}
+          aviso={relAberto.aviso}
+          onAtualizado={atualizarRelatorios}
+          onClose={() => setRelAberto(null)}
+        />
+      )}
       {/* Painel do dono: números de hoje */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
         {kpis.map((k) => (
