@@ -384,12 +384,18 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
       const QR = comPix ? await import("qrcode") : null;
       const pix = comPix ? { valor: valorPix, codigo: codigoPix, qr: await (QR.default || QR).toDataURL(codigoPix, { margin: 1, width: 600, errorCorrectionLevel: "M" }) } : null;
       const dados = { v, numero, descricoes, pix, cond: { emissao, validade, pagamento, obs, pares } };
+      // A imagem é a arte do orçamento; o PDF é a mesma arte numa página do tamanho dela.
+      const blob = await montarImagem(dados);
       if (tipo === "imagem") {
-        const blob = await montarImagem(dados);
         setPdf(new File([blob], nomeArquivo.replace(/\.pdf$/, ".jpg"), { type: "image/jpeg" }));
       } else {
         const { jsPDF } = await import("jspdf");
-        setPdf(new File([montarPDF(dados, jsPDF).output("blob")], nomeArquivo, { type: "application/pdf" }));
+        const url = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
+        const dim = await new Promise((ok) => { const i = new Image(); i.onload = () => ok([i.naturalWidth, i.naturalHeight]); i.src = url; });
+        const w = 160, h = (w * dim[1]) / dim[0];
+        const doc = new jsPDF({ unit: "mm", format: [w, h], orientation: "portrait", compress: true });
+        doc.addImage(url, "JPEG", 0, 0, w, h);
+        setPdf(new File([doc.output("blob")], nomeArquivo, { type: "application/pdf" }));
       }
     } catch (e) { setErro("Não consegui montar o orçamento. Tente de novo."); }
     setGerando(false);
