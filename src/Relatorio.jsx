@@ -85,8 +85,15 @@ function montarPDF(D, base, jsPDF, imgs) {
   };
   const ped = cl(base.codigo);
   const mini = () => {
-    logo(M, 9, 0.55); font(8, "normal"); tc(MUT);
-    doc.text([ped ? "Pedido " + ped : "", cl(base.cliente)].filter(Boolean).join("  ·  "), W - M, 15, { align: "right" });
+    logo(M, 9, 0.55);
+    if (multi) {
+      // Com vários tênis, toda página tem o atalho de volta para o índice da capa.
+      const t = "« Voltar aos tênis"; font(8.5, "bold"); tc(INK);
+      const tw = doc.getTextWidth(t); doc.text(t, W - M, 15, { align: "right" }); doc.link(W - M - tw - 3, 9, tw + 6, 9, { pageNumber: 1 });
+    } else {
+      font(8, "normal"); tc(MUT);
+      doc.text([ped ? "Pedido " + ped : "", cl(base.cliente)].filter(Boolean).join("  ·  "), W - M, 15, { align: "right" });
+    }
     dc(LINE); doc.setLineWidth(0.3); doc.line(M, 21, W - M, 21);
   };
   const newPage = () => { doc.addPage(); bg(); mini(); y = 29; };
@@ -119,6 +126,10 @@ function montarPDF(D, base, jsPDF, imgs) {
   };
   const pares = D.pares || [];
   const multi = pares.length > 1;
+  const letra = (i) => String.fromCharCode(65 + (i % 26));
+  const paginaAtual = () => doc.getCurrentPageInfo().pageNumber;
+  const alvos = []; // áreas clicáveis da capa: {page, x, y, w, h, destino}
+  const destinos = {};
   const areasDe = (par) => (par.areas || []).filter(temConteudo);
 
   // Capa
@@ -134,7 +145,7 @@ function montarPDF(D, base, jsPDF, imgs) {
   const p0 = pares[0] || {};
   ficha([
     ["Cliente", base.cliente],
-    ...(multi ? [["Pares", String(pares.length)]] : [["Modelo", p0.modelo], ["Cor", p0.cor], ["Tamanho", p0.tamanho], ["Material", p0.material]]),
+    ...(multi ? [["Tênis", String(pares.length)]] : [["Modelo", p0.modelo], ["Cor", p0.cor], ["Tamanho", p0.tamanho], ["Material", p0.material]]),
     ["Serviço contratado", D.servico], ["Entrada", fmt(D.entrada)], ["Entrega", fmt(D.entrega)], ["Responsável", D.tecnico],
   ]);
 
@@ -151,13 +162,50 @@ function montarPDF(D, base, jsPDF, imgs) {
   });
   y += 29;
 
+  // Índice: um cartão por tênis, com foto, que leva direto para o antes e depois dele.
+  if (multi) {
+    sec("Seus tênis", 52);
+    font(9.5, "normal"); tc(MUT); doc.text("Toque em um tênis para abrir o antes e depois completo dele.", M, y + 1); y += 7;
+    const cw2 = (CW - 6) / 2, chh = 33, tw = 36, th = 27;
+    pares.forEach((par, pi) => {
+      const col = pi % 2;
+      if (col === 0) ensure(chh + 4);
+      const x = M + col * (cw2 + 6);
+      const ar = areasDe(par);
+      const foto = (ar.find((a) => a.depois) || {}).depois || (ar.find((a) => a.antes) || {}).antes;
+      const nf = ar.reduce((n, a) => n + (a.antes ? 1 : 0) + (a.depois ? 1 : 0), 0);
+      fc(WH); dc(LINE); doc.setLineWidth(0.3); doc.roundedRect(x, y, cw2, chh, 2.5, 2.5, "FD");
+      fc(PH); doc.rect(x + 3, y + 3, tw, th, "F");
+      if (foto && imgs[foto]) { try { doc.addImage(imgs[foto], "JPEG", x + 3, y + 3, tw, th, undefined, "FAST"); } catch (e) { /* foto inválida */ } }
+      const tx = x + tw + 7, tmax = cw2 - tw - 10;
+      label(`Tênis ${letra(pi)}`, tx, y + 7.5);
+      font(10.5, "bold"); tc(INK); doc.text(split(par.modelo || `Tênis ${letra(pi)}`, tmax).slice(0, 2), tx, y + 12.8);
+      font(8, "normal"); tc(MUT); doc.text(`${ar.length} área${ar.length === 1 ? "" : "s"}  ·  ${nf} foto${nf === 1 ? "" : "s"}`, tx, y + 23.5);
+      font(8, "bold"); tc(INK); doc.text("Ver antes e depois  »", tx, y + 29);
+      alvos.push({ page: paginaAtual(), x, y, w: cw2, h: chh, destino: "t" + pi });
+      if (col === 1 || pi === pares.length - 1) y += chh + 4;
+    });
+    if (cl(D.limites) || cl(D.cuidados) || cl(D.msg)) {
+      font(9, "bold"); tc(INK); const t = "Cuidados e observações finais  »"; doc.text(t, M, y + 4);
+      alvos.push({ page: paginaAtual(), x: M, y: y - 1, w: doc.getTextWidth(t) + 2, h: 7, destino: "fim" });
+      y += 10;
+    }
+  }
+
   const RESL = Object.fromEntries(RES);
   const gap = 5, pw = (CW - gap) / 2, ph = pw * 0.75;
   pares.forEach((par, pi) => {
     if (multi) {
-      if (pi > 0 || y > 140) newPage();
-      font(17, "bold"); tc(INK); doc.text(`Par ${pi + 1}${cl(par.modelo) ? " · " + cl(par.modelo) : ""}`, M, y + 6); y += 12;
-      ficha([["Cor", par.cor], ["Tamanho", par.tamanho], ["Material", par.material]]);
+      newPage(); destinos["t" + pi] = paginaAtual();
+      label(`Tênis ${letra(pi)} de ${pares.length}`, M, y + 2);
+      font(21, "bold"); tc(INK); const tl = split(par.modelo || `Tênis ${letra(pi)}`, CW).slice(0, 2); doc.text(tl, M, y + 10); y += 10 + (tl.length - 1) * 8 + 4;
+      const det = [par.cor, par.tamanho && "Tam. " + par.tamanho, par.material].map(cl).filter(Boolean).join("  ·  ");
+      if (det) { font(10, "normal"); tc(MUT); doc.text(det, M, y + 2); y += 7; }
+      const ar = areasDe(par), nf = ar.reduce((n, a) => n + (a.antes ? 1 : 0) + (a.depois ? 1 : 0), 0);
+      const st = [`${ar.length} área${ar.length === 1 ? "" : "s"}`, `${nf} foto${nf === 1 ? "" : "s"}`];
+      const nr = ar.filter((a) => a.res === "Removido").length, na = ar.filter((a) => a.res === "Atenuado").length;
+      if (nr) st.push(`${nr} resolvido${nr === 1 ? "" : "s"}`); if (na) st.push(`${na} atenuado${na === 1 ? "" : "s"}`);
+      y += 1; chips(st); y += 3;
     }
     if (par.estado || (par.diag || []).length || cl(par.diagObs)) {
       sec(multi ? "Como chegou" : "Como o par chegou");
@@ -199,6 +247,7 @@ function montarPDF(D, base, jsPDF, imgs) {
     });
   });
 
+  if (multi && (cl(D.limites) || cl(D.cuidados) || cl(D.msg))) { newPage(); destinos.fim = paginaAtual(); }
   if (cl(D.limites)) {
     font(9.5, "normal"); const l = split(D.limites, CW - 12), bh = l.length * 4.5 + 15;
     sec("O que o material permite", bh + 12);
@@ -217,6 +266,7 @@ function montarPDF(D, base, jsPDF, imgs) {
     fc(INK); doc.roundedRect(M, y, CW, bh, 2.5, 2.5, "F"); font(11, "bold"); tc(WH); doc.text(l, M + 6, y + 8.5); y += bh + 6;
     if (cl(D.tecnico)) { font(8.5, "normal"); tc(MUT); doc.text("Serviço executado por " + cl(D.tecnico), M, y); }
   }
+  alvos.forEach((a) => { if (destinos[a.destino]) { doc.setPage(a.page); doc.link(a.x, a.y, a.w, a.h, { pageNumber: destinos[a.destino] }); } });
   const n = doc.getNumberOfPages();
   for (let pg = 1; pg <= n; pg++) {
     doc.setPage(pg); dc(LINE); doc.setLineWidth(0.3); doc.line(M, H - 12, W - M, H - 12);
@@ -432,16 +482,16 @@ export function RelatorioModal({ supabase, pedido, nPares = 1, servicoSugerido =
             {/* Abas dos pares */}
             <div style={{ ...S.card, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               {D.pares.map((p, i) => (
-                <Chip key={p.id} on={i === parIdx} onClick={() => setParIdx(i)}>Par {i + 1}{p.modelo ? ` · ${p.modelo.slice(0, 18)}` : ""} ({nFotosPar(p)} fotos)</Chip>
+                <Chip key={p.id} on={i === parIdx} onClick={() => setParIdx(i)}>Tênis {String.fromCharCode(65 + (i % 26))}{p.modelo ? ` · ${p.modelo.slice(0, 18)}` : ""} ({nFotosPar(p)} fotos)</Chip>
               ))}
-              <button type="button" onClick={() => { upd((c) => { c.pares.push(novoPar("")); }); setParIdx(D.pares.length); }} style={{ ...S.btn(false), borderStyle: "dashed" }}>+ Par</button>
+              <button type="button" onClick={() => { upd((c) => { c.pares.push(novoPar("")); }); setParIdx(D.pares.length); }} style={{ ...S.btn(false), borderStyle: "dashed" }}>+ Tênis</button>
               {D.pares.length > 1 && (
-                <button type="button" onClick={() => { const i = parIdx; upd((c) => { c.pares.splice(i, 1); }); setParIdx(0); }} style={{ ...S.btn(false), color: "var(--rust)", borderColor: "transparent" }}>Remover este par</button>
+                <button type="button" onClick={() => { const i = parIdx; upd((c) => { c.pares.splice(i, 1); }); setParIdx(0); }} style={{ ...S.btn(false), color: "var(--rust)", borderColor: "transparent" }}>Remover este tênis</button>
               )}
             </div>
 
             <div style={S.card}>
-              <h2 style={S.h2}>Par {parIdx + 1}</h2>
+              <h2 style={S.h2}>Tênis {String.fromCharCode(65 + (parIdx % 26))}</h2>
               <div style={S.grid}>
                 <Campo label="Modelo" wide><input style={S.inp} value={par.modelo} placeholder="Ex.: Air Jordan 1 Mid" onChange={(e) => updPar((p) => { p.modelo = e.target.value; })} /></Campo>
                 <Campo label="Cor"><input style={S.inp} value={par.cor} onChange={(e) => updPar((p) => { p.cor = e.target.value; })} /></Campo>
