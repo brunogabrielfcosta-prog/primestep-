@@ -161,6 +161,125 @@ function montarPDF({ v, numero, cond, descricoes, pix }, jsPDF) {
   return doc;
 }
 
+
+// ---------- Imagem (PNG) do orçamento: aparece direto na conversa do WhatsApp ----------
+async function montarImagem({ v, numero, cond, descricoes, pix }) {
+  const N = numerosDaVenda(v);
+  try { await Promise.all(["800 40px Manrope", "700 30px Inter", "400 24px Inter"].map((f) => document.fonts.load(f))); } catch (e) { /* usa a fonte do sistema */ }
+  const W = 1080, P = 64, CW = W - 2 * P;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = 5000;
+  const c = cv.getContext("2d");
+  const INK = "#111111", MUT = "#6E6E68", LINE = "#D4D4CE", BG = "#F5F5F2", WH = "#FFFFFF";
+  const T = (s, x, y, { f = "400 26px Inter, Arial, sans-serif", cor = INK, al = "left", esp = 0 } = {}) => {
+    c.font = f; c.fillStyle = cor; c.textAlign = al; c.textBaseline = "alphabetic";
+    if (!esp) { c.fillText(s, x, y); return c.measureText(s).width; }
+    let w = 0; for (const ch of s) w += c.measureText(ch).width + esp;
+    let xx = al === "right" ? x - w : x; c.textAlign = "left";
+    for (const ch of s) { c.fillText(ch, xx, y); xx += c.measureText(ch).width + esp; }
+    return w;
+  };
+  const quebra = (s, w, f) => { c.font = f; const out = []; let l = ""; String(s || "").split(/\s+/).forEach((p) => { const t = l ? l + " " + p : p; if (c.measureText(t).width > w && l) { out.push(l); l = p; } else l = t; }); if (l) out.push(l); return out; };
+  const rr = (x, y, w, h, r, fill, stroke) => { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = 2; c.stroke(); } };
+  const ROT = "700 19px Inter, Arial, sans-serif";
+
+  c.fillStyle = BG; c.fillRect(0, 0, W, cv.height);
+  // Logo
+  c.font = "800 50px Manrope, Inter, Arial, sans-serif"; const lw = c.measureText("primestep").width;
+  c.strokeStyle = INK; c.lineWidth = 3.5; c.strokeRect(P, 56, lw + 44, 74);
+  T("primestep", P + 22, 108, { f: "800 50px Manrope, Inter, Arial, sans-serif" });
+  T("PREMIUM SNEAKER CARE", P + 2, 162, { f: "500 15px Inter, Arial, sans-serif", esp: 5 });
+  T("ORÇAMENTO", W - P, 78, { f: ROT, cor: MUT, al: "right", esp: 2 });
+  T(numero, W - P, 116, { f: "700 32px Inter, Arial, sans-serif", al: "right" });
+  T("Emitido em " + fmtData(cond.emissao), W - P, 152, { f: "400 22px Inter, Arial, sans-serif", cor: MUT, al: "right" });
+
+  let y = 262;
+  T("Seu orçamento", P, y, { f: "800 76px Manrope, Inter, Arial, sans-serif" });
+  y += 50; T("Para " + v.cliente, P, y, { f: "500 30px Inter, Arial, sans-serif", cor: MUT });
+  y += 44;
+
+  // Ficha
+  const F = [["Pares", cond.pares ? String(cond.pares) : ""], ["Prazo de entrega", cond.prazo ? "até " + fmtData(cond.prazo) : ""], ["Válido até", fmtData(cond.validade)]].filter((f) => f[1]);
+  if (F.length) {
+    rr(P, y, CW, 118, 20, WH, LINE);
+    const cw = CW / F.length;
+    F.forEach(([a, b], i) => { const x = P + 32 + i * cw; T(a.toUpperCase(), x, y + 46, { f: ROT, cor: MUT, esp: 1.5 }); T(b, x, y + 88, { f: "700 32px Inter, Arial, sans-serif" }); });
+    y += 150;
+  }
+
+  // Itens
+  T("SERVIÇOS", P, y + 10, { f: ROT, cor: MUT, esp: 2 }); y += 30;
+  rr(P, y, CW, 10, 0, null, null);
+  const fNome = "700 32px Inter, Arial, sans-serif", fDesc = "400 23px Inter, Arial, sans-serif";
+  const itens = N.itens.length ? N.itens : [{ servico: "Serviço", quantidade: 1, valor: N.subtotal }];
+  const alturas = itens.map((it) => { const d = quebra(descricoes[it.servico] || "", CW - 64, fDesc).slice(0, 3); return { d, h: 74 + d.length * 32 }; });
+  rr(P, y, CW, alturas.reduce((s, a) => s + a.h, 0) + 8, 20, WH, LINE);
+  y += 4;
+  itens.forEach((it, i) => {
+    const { d, h } = alturas[i];
+    const nw = T(it.servico, P + 32, y + 52, { f: fNome });
+    if (it.quantidade > 1) T("x" + it.quantidade, P + 32 + nw + 14, y + 52, { f: "600 26px Inter, Arial, sans-serif", cor: MUT });
+    T(brl(it.valor), W - P - 32, y + 52, { f: fNome, al: "right" });
+    d.forEach((l, k) => T(l, P + 32, y + 88 + k * 32, { f: fDesc, cor: MUT }));
+    y += h;
+    if (i < itens.length - 1) { c.fillStyle = LINE; c.fillRect(P + 32, y, CW - 64, 2); }
+  });
+  y += 30;
+
+  // Totais
+  if (N.desconto > 0) {
+    T("Subtotal", P + 32, y + 26, { f: "400 26px Inter, Arial, sans-serif", cor: MUT }); T(brl(N.subtotal), W - P - 32, y + 26, { f: "500 26px Inter, Arial, sans-serif", al: "right" }); y += 42;
+    T("Desconto", P + 32, y + 26, { f: "400 26px Inter, Arial, sans-serif", cor: MUT }); T("- " + brl(N.desconto), W - P - 32, y + 26, { f: "500 26px Inter, Arial, sans-serif", al: "right" }); y += 50;
+  }
+  rr(P, y, CW, 124, 20, INK);
+  T("TOTAL", P + 36, y + 74, { f: "700 22px Inter, Arial, sans-serif", cor: "#CFCFCA", esp: 3 });
+  T(brl(N.total), W - P - 36, y + 84, { f: "800 64px Manrope, Inter, Arial, sans-serif", cor: WH, al: "right" });
+  y += 124;
+  if (N.pago > 0) {
+    y += 20;
+    if (N.falta > 0) {
+      T("Sinal já pago", P + 32, y + 26, { f: "400 26px Inter, Arial, sans-serif", cor: MUT }); T(brl(N.pago), W - P - 32, y + 26, { f: "500 26px Inter, Arial, sans-serif", al: "right" }); y += 42;
+      T("Falta pagar", P + 32, y + 26, { f: "700 28px Inter, Arial, sans-serif" }); T(brl(N.falta), W - P - 32, y + 26, { f: "700 28px Inter, Arial, sans-serif", al: "right" }); y += 30;
+    } else { T("Pagamento confirmado", P + 32, y + 26, { f: "700 26px Inter, Arial, sans-serif" }); y += 30; }
+  }
+  y += 40;
+
+  // Pix
+  if (pix) {
+    const q = 300, bh = q + 48;
+    rr(P, y, CW, bh, 20, WH, INK);
+    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = pix.qr; });
+    c.imageSmoothingEnabled = false; c.drawImage(im, P + 24, y + 24, q, q); c.imageSmoothingEnabled = true;
+    const tx = P + q + 64;
+    T("PAGUE COM PIX", tx, y + 66, { f: ROT, cor: MUT, esp: 2 });
+    T(brl(pix.valor), tx, y + 128, { f: "800 56px Manrope, Inter, Arial, sans-serif" });
+    T("CHAVE PIX (CNPJ)", tx, y + 186, { f: ROT, cor: MUT, esp: 2 });
+    T(cnpjFormatado(PIX_CNPJ), tx, y + 226, { f: "700 32px Inter, Arial, sans-serif" });
+    quebra("Abra o app do banco, escolha Pix e aponte a câmera para o QR Code.", W - P - 32 - tx, "400 22px Inter, Arial, sans-serif").slice(0, 2)
+      .forEach((l, k) => T(l, tx, y + 276 + k * 30, { f: "400 22px Inter, Arial, sans-serif", cor: MUT }));
+    y += bh + 40;
+  }
+
+  // Condições
+  [["Forma de pagamento", cond.pagamento], ["Observações", cond.obs]].filter((x) => String(x[1] || "").trim()).forEach(([a, b]) => {
+    T(a.toUpperCase(), P, y + 10, { f: ROT, cor: MUT, esp: 2 }); y += 20;
+    quebra(b, CW, "400 27px Inter, Arial, sans-serif").forEach((l) => { y += 38; T(l, P, y, { f: "400 27px Inter, Arial, sans-serif" }); });
+    y += 34;
+  });
+
+  // Rodapé
+  y += 6;
+  const fl = quebra("Para aprovar, é só responder esta mensagem. A gente combina a coleta e cuida do resto.", CW - 72, "700 30px Inter, Arial, sans-serif");
+  const fh = fl.length * 42 + 96;
+  rr(P, y, CW, fh, 20, INK);
+  fl.forEach((l, k) => T(l, P + 36, y + 58 + k * 42, { f: "700 30px Inter, Arial, sans-serif", cor: WH }));
+  T("@primestepsneakers", P + 36, y + fh - 30, { f: "500 23px Inter, Arial, sans-serif", cor: "#CFCFCA" });
+  y += fh + P;
+
+  const out = document.createElement("canvas"); out.width = W; out.height = Math.ceil(y);
+  out.getContext("2d").drawImage(cv, 0, 0);
+  return await new Promise((ok) => out.toBlob(ok, "image/png"));
+}
+
 const S = {
   overlay: { position: "fixed", inset: 0, background: "rgba(23,20,15,.55)", zIndex: 1000, overflowY: "auto", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "16px 10px" },
   box: { width: "100%", maxWidth: 520, background: "var(--paper)", borderRadius: 10, fontFamily: "Inter, sans-serif", color: "var(--ink)", overflow: "hidden" },
@@ -177,7 +296,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
   const [prazo, setPrazo] = useState(prazoSugerido || somarDias(v.data || emissao, 5));
   const [pagamento, setPagamento] = useState(prefs.pagamento || "");
   const [obs, setObs] = useState("");
-  const [pdf, setPdf] = useState(null);
+  const [pdf, setPdf] = useState(null); // arquivo gerado: imagem ou PDF
   const [gerando, setGerando] = useState(false);
   const [erro, setErro] = useState("");
   // Pix: vai com o que falta pagar. Venda já marcada como paga começa sem Pix (dá para ligar).
@@ -204,22 +323,31 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
     pagamento.trim() ? `Pagamento: ${pagamento.trim()}` : null,
     `Válido até ${fmtData(validade)}`,
     ...(obs.trim() ? ["", obs.trim()] : []),
-    ...(comPix ? ["", `*Pix ${brl(valorPix)}*`, `Chave CNPJ: ${cnpjFormatado(PIX_CNPJ)} (PrimeStep)`, "Vou mandar o Pix copia e cola na próxima mensagem, é só copiar e colar no app do banco."] : []),
+    ...(comPix ? ["", `*Pix ${brl(valorPix)}*`, `Chave CNPJ: ${cnpjFormatado(PIX_CNPJ)}`] : []),
     "",
     "Para aprovar, é só responder aqui que a gente combina a coleta.",
   ].filter((l) => l !== null).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 
-  async function gerar() {
-    setGerando(true); setErro("");
+  async function gerar(tipo) {
+    setGerando(tipo); setErro("");
     salvarPrefs({ validadeDias: parseInt(validadeDias, 10) || 7, pagamento: pagamento.trim() });
     try {
-      const [{ jsPDF }, QR] = await Promise.all([import("jspdf"), comPix ? import("qrcode") : null]);
-      const pix = comPix ? { valor: valorPix, codigo: codigoPix, qr: await (QR.default || QR).toDataURL(codigoPix, { margin: 1, width: 480, errorCorrectionLevel: "M" }) } : null;
-      const doc = montarPDF({ v, numero, descricoes, pix, cond: { emissao, validade, prazo, pagamento, obs, pares } }, jsPDF);
-      setPdf(new File([doc.output("blob")], nomeArquivo, { type: "application/pdf" }));
-    } catch (e) { setErro("Não consegui montar o PDF. Tente de novo."); }
+      const QR = comPix ? await import("qrcode") : null;
+      const pix = comPix ? { valor: valorPix, codigo: codigoPix, qr: await (QR.default || QR).toDataURL(codigoPix, { margin: 1, width: 600, errorCorrectionLevel: "M" }) } : null;
+      const dados = { v, numero, descricoes, pix, cond: { emissao, validade, prazo, pagamento, obs, pares } };
+      if (tipo === "imagem") {
+        const blob = await montarImagem(dados);
+        setPdf(new File([blob], nomeArquivo.replace(/\.pdf$/, ".png"), { type: "image/png" }));
+      } else {
+        const { jsPDF } = await import("jspdf");
+        setPdf(new File([montarPDF(dados, jsPDF).output("blob")], nomeArquivo, { type: "application/pdf" }));
+      }
+    } catch (e) { setErro("Não consegui montar o orçamento. Tente de novo."); }
     setGerando(false);
   }
+  const ehImagem = pdf && pdf.type === "image/png";
+  const [previa, setPrevia] = useState(null);
+  React.useEffect(() => { if (!ehImagem) { setPrevia(null); return; } const u = URL.createObjectURL(pdf); setPrevia(u); return () => URL.revokeObjectURL(u); }, [pdf]);
   const podeCompartilhar = pdf && typeof navigator !== "undefined" && navigator.canShare && navigator.canShare({ files: [pdf] });
   async function compartilhar() { try { await navigator.share({ files: [pdf], title: "Orçamento PrimeStep" }); } catch (e) { /* cancelou */ } }
   function baixar() {
@@ -279,7 +407,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
                 : N.falta > 0.009 ? "Sem Pix neste orçamento." : "A venda está marcada como paga, por isso o Pix veio desligado."}
             </div>
             {comPix && (
-              <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(codigoPix); setCopiado(true); setTimeout(() => setCopiado(false), 2000); } catch (e) { setErro("Não consegui copiar. Use o botão de mandar o Pix no WhatsApp."); } }} style={{ ...S.acao(false), minHeight: 40, fontSize: 13, marginTop: 8 }}>
+              <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(codigoPix); setCopiado(true); setTimeout(() => setCopiado(false), 2000); } catch (e) { setErro("Não consegui copiar o código."); } }} style={{ ...S.acao(false), minHeight: 40, fontSize: 13, marginTop: 8 }}>
                 {copiado ? "Copiado ✓" : "Copiar Pix copia e cola"}
               </button>
             )}
@@ -287,24 +415,27 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
 
           {erro && <div style={{ color: "var(--rust)", fontWeight: 600, fontSize: 13 }}>{erro}</div>}
 
+          {previa && <img src={previa} alt="Prévia do orçamento" style={{ width: "100%", borderRadius: 8, border: "1px solid var(--paper-line)" }} />}
+
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {!pdf ? (
-              <button type="button" onClick={gerar} disabled={gerando} style={{ ...S.acao(true), opacity: gerando ? 0.6 : 1 }}>{gerando ? "Montando PDF…" : "Gerar PDF do orçamento"}</button>
-            ) : podeCompartilhar ? (
-              <button type="button" onClick={compartilhar} style={S.acao(true, "#1DA851")}>Enviar PDF (WhatsApp)</button>
-            ) : (
-              <button type="button" onClick={baixar} style={S.acao(true)}>Baixar PDF</button>
-            )}
-            {telefone ? (
               <>
-                <a href={`https://wa.me/${telefone}?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer" style={S.acao(false)}>Mandar em texto no WhatsApp do cliente</a>
-                {comPix && <a href={`https://wa.me/${telefone}?text=${encodeURIComponent(codigoPix)}`} target="_blank" rel="noreferrer" style={S.acao(false)}>Mandar o Pix copia e cola</a>}
+                <button type="button" onClick={() => gerar("imagem")} disabled={!!gerando} style={{ ...S.acao(true), opacity: gerando ? 0.6 : 1 }}>{gerando === "imagem" ? "Montando imagem…" : "Gerar imagem do orçamento"}</button>
+                <button type="button" onClick={() => gerar("pdf")} disabled={!!gerando} style={{ ...S.acao(false), opacity: gerando ? 0.6 : 1 }}>{gerando === "pdf" ? "Montando PDF…" : "Gerar em PDF"}</button>
               </>
             ) : (
-              <div style={{ fontSize: 12.5, color: "var(--muted)" }}>Cliente sem WhatsApp na ficha. Cadastre o telefone para mandar o texto direto para ele.</div>
+              <>
+                {podeCompartilhar
+                  ? <button type="button" onClick={compartilhar} style={S.acao(true, "#1DA851")}>Enviar {ehImagem ? "imagem" : "PDF"} (WhatsApp)</button>
+                  : <button type="button" onClick={baixar} style={S.acao(true)}>Baixar {ehImagem ? "imagem" : "PDF"}</button>}
+                <button type="button" onClick={() => setPdf(null)} style={{ ...S.acao(false), minHeight: 40, fontSize: 13 }}>Voltar</button>
+              </>
             )}
+            {telefone ? (
+              <a href={`https://wa.me/${telefone}?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer" style={{ ...S.acao(false), minHeight: 40, fontSize: 13 }}>Mandar só em texto no WhatsApp</a>
+            ) : null}
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
-              {pdf ? (podeCompartilhar ? "Toque em Enviar e escolha a conversa do cliente." : "Baixe e anexe na conversa do cliente.") : "O PDF vai com o visual da PrimeStep. O texto abre direto na conversa do cliente."}
+              {pdf ? (podeCompartilhar ? "Toque em Enviar e escolha a conversa do cliente." : "Baixe e anexe na conversa do cliente.") : "A imagem aparece direto na conversa do cliente, com o QR Code do Pix."}
             </div>
           </div>
         </div>
