@@ -1,7 +1,33 @@
 // Orçamento em PDF a partir de uma venda do sistema, para mandar ao cliente pelo WhatsApp.
 import React, { useMemo, useState } from "react";
+// O QR Code do Pix usa a biblioteca "qrcode" (carregada só na hora de gerar o PDF).
 
 const CHAVE_PREFS = "ps-orcamento-prefs";
+
+// ---------- Pix (chave CNPJ da PrimeStep) ----------
+export const PIX_CNPJ = "60383980000180";
+const PIX_NOME = "PRIMESTEP";
+const PIX_CIDADE = "CUIABA";
+export const cnpjFormatado = (c) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+function crc16(str) {
+  let crc = 0xffff;
+  for (let i = 0; i < str.length; i++) {
+    crc ^= str.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, "0");
+}
+const campo = (id, v) => id + String(v.length).padStart(2, "0") + v;
+// Código "Pix copia e cola" (BR Code estático) com o valor já preenchido.
+export function pixCopiaECola(valor, txid) {
+  const conta = campo("00", "BR.GOV.BCB.PIX") + campo("01", PIX_CNPJ);
+  const ref = (String(txid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 25)) || "***";
+  const corpo =
+    campo("00", "01") + campo("26", conta) + campo("52", "0000") + campo("53", "986") +
+    (valor > 0 ? campo("54", Number(valor).toFixed(2)) : "") +
+    campo("58", "BR") + campo("59", PIX_NOME) + campo("60", PIX_CIDADE) + campo("62", campo("05", ref)) + "6304";
+  return corpo + crc16(corpo);
+}
 const brl = (n) => "R$ " + Number(n || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtData = (iso) => { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
 function somarDias(iso, n) {
@@ -23,7 +49,7 @@ export function numerosDaVenda(v) {
   return { itens, subtotal, desconto, total, pago, falta: Math.max(0, total - pago) };
 }
 
-function montarPDF({ v, numero, cond, descricoes }, jsPDF) {
+function montarPDF({ v, numero, cond, descricoes, pix }, jsPDF) {
   const N = numerosDaVenda(v);
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
   const W = 210, H = 297, M = 14, CW = W - 2 * M;
@@ -98,6 +124,23 @@ function montarPDF({ v, numero, cond, descricoes }, jsPDF) {
   }
   y += 3;
 
+  // Pix: QR Code + chave + copia e cola, com o valor que falta pagar.
+  if (pix) {
+    ensure(62);
+    font(12.5, "bold"); tc(INK); doc.text("Pague com Pix", M, y + 4.5); const w0 = doc.getTextWidth("Pague com Pix"); dc(LINE); doc.setLineWidth(0.3); doc.line(M + w0 + 4, y + 3.2, W - M, y + 3.2); y += 10;
+    const q = 44, bh = 50;
+    fc(WH); dc(INK); doc.setLineWidth(0.35); doc.roundedRect(M, y, CW, bh, 2.5, 2.5, "FD");
+    try { doc.addImage(pix.qr, "PNG", M + 3, y + 3, q, q); } catch (e) { /* sem QR */ }
+    const tx = M + q + 8, tw = W - M - tx - 5;
+    label("Valor", tx, y + 7); font(15, "bold"); tc(INK); doc.text(brl(pix.valor), tx, y + 14);
+    label("Chave Pix (CNPJ)", tx, y + 21); font(10.5, "bold"); tc(INK); doc.text(cnpjFormatado(PIX_CNPJ) + "  ·  PrimeStep", tx, y + 26.5);
+    label("Pix copia e cola", tx, y + 33); font(6.6, "normal"); tc(INK);
+    doc.text(doc.splitTextToSize(pix.codigo, tw).slice(0, 4), tx, y + 37.5);
+    y += bh + 4;
+    font(8.5, "normal"); tc(MUT); doc.text("Abra o app do banco, escolha Pix > Ler QR Code, ou copie o código acima e cole em Pix copia e cola.", M, y + 1);
+    y += 8;
+  }
+
   // Condições
   const C = [["Forma de pagamento", cond.pagamento], ["Observações", cond.obs]].filter((c) => cl(c[1]));
   if (C.length) {
@@ -137,6 +180,11 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
   const [pdf, setPdf] = useState(null);
   const [gerando, setGerando] = useState(false);
   const [erro, setErro] = useState("");
+  // Pix: vai com o que falta pagar. Venda já marcada como paga começa sem Pix (dá para ligar).
+  const valorPix = N.falta > 0.009 ? N.falta : N.total;
+  const [comPix, setComPix] = useState(N.falta > 0.009);
+  const [copiado, setCopiado] = useState(false);
+  const codigoPix = useMemo(() => pixCopiaECola(valorPix, codigo || "PRIMESTEP"), [valorPix, codigo]);
   const validade = somarDias(emissao, Math.max(1, parseInt(validadeDias, 10) || 7));
   const numero = codigo ? `Orçamento ${codigo}` : `Orçamento ${fmtData(v.data || emissao).slice(0, 5)}`;
   const nome1 = String(v.cliente || "").split(" ")[0];
@@ -156,6 +204,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
     pagamento.trim() ? `Pagamento: ${pagamento.trim()}` : null,
     `Válido até ${fmtData(validade)}`,
     ...(obs.trim() ? ["", obs.trim()] : []),
+    ...(comPix ? ["", `*Pix ${brl(valorPix)}*`, `Chave CNPJ: ${cnpjFormatado(PIX_CNPJ)} (PrimeStep)`, "Vou mandar o Pix copia e cola na próxima mensagem, é só copiar e colar no app do banco."] : []),
     "",
     "Para aprovar, é só responder aqui que a gente combina a coleta.",
   ].filter((l) => l !== null).join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -164,8 +213,9 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
     setGerando(true); setErro("");
     salvarPrefs({ validadeDias: parseInt(validadeDias, 10) || 7, pagamento: pagamento.trim() });
     try {
-      const { jsPDF } = await import("jspdf");
-      const doc = montarPDF({ v, numero, descricoes, cond: { emissao, validade, prazo, pagamento, obs, pares } }, jsPDF);
+      const [{ jsPDF }, QR] = await Promise.all([import("jspdf"), comPix ? import("qrcode") : null]);
+      const pix = comPix ? { valor: valorPix, codigo: codigoPix, qr: await (QR.default || QR).toDataURL(codigoPix, { margin: 1, width: 480, errorCorrectionLevel: "M" }) } : null;
+      const doc = montarPDF({ v, numero, descricoes, pix, cond: { emissao, validade, prazo, pagamento, obs, pares } }, jsPDF);
       setPdf(new File([doc.output("blob")], nomeArquivo, { type: "application/pdf" }));
     } catch (e) { setErro("Não consegui montar o PDF. Tente de novo."); }
     setGerando(false);
@@ -217,6 +267,24 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
           <label><span style={S.lbl}>Forma de pagamento</span><input style={S.inp} value={pagamento} placeholder="Ex.: Pix ou cartão" onChange={mudou(setPagamento)} /></label>
           <label><span style={S.lbl}>Observações (opcional)</span><textarea style={{ ...S.inp, minHeight: 64, resize: "vertical" }} value={obs} placeholder="Ex.: coleta e entrega inclusas." onChange={mudou(setObs)} /></label>
 
+          {/* Pix */}
+          <div style={{ background: "#FFFDF8", border: `1px solid ${comPix ? "var(--ink)" : "var(--paper-line)"}`, borderRadius: 8, padding: "10px 12px" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", minHeight: 36 }}>
+              <input type="checkbox" checked={comPix} onChange={(e) => { setComPix(e.target.checked); setPdf(null); }} style={{ width: 20, height: 20 }} />
+              <span style={{ fontWeight: 700, fontSize: 14.5 }}>Cobrar com Pix: {brl(valorPix)}</span>
+            </label>
+            <div style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 2 }}>
+              {comPix
+                ? `QR Code e Pix copia e cola na chave CNPJ ${cnpjFormatado(PIX_CNPJ)}, já com o valor${N.pago > 0 && N.falta > 0 ? " que falta pagar" : ""}.`
+                : N.falta > 0.009 ? "Sem Pix neste orçamento." : "A venda está marcada como paga, por isso o Pix veio desligado."}
+            </div>
+            {comPix && (
+              <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(codigoPix); setCopiado(true); setTimeout(() => setCopiado(false), 2000); } catch (e) { setErro("Não consegui copiar. Use o botão de mandar o Pix no WhatsApp."); } }} style={{ ...S.acao(false), minHeight: 40, fontSize: 13, marginTop: 8 }}>
+                {copiado ? "Copiado ✓" : "Copiar Pix copia e cola"}
+              </button>
+            )}
+          </div>
+
           {erro && <div style={{ color: "var(--rust)", fontWeight: 600, fontSize: 13 }}>{erro}</div>}
 
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -228,7 +296,10 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
               <button type="button" onClick={baixar} style={S.acao(true)}>Baixar PDF</button>
             )}
             {telefone ? (
-              <a href={`https://wa.me/${telefone}?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer" style={S.acao(false)}>Mandar em texto no WhatsApp do cliente</a>
+              <>
+                <a href={`https://wa.me/${telefone}?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer" style={S.acao(false)}>Mandar em texto no WhatsApp do cliente</a>
+                {comPix && <a href={`https://wa.me/${telefone}?text=${encodeURIComponent(codigoPix)}`} target="_blank" rel="noreferrer" style={S.acao(false)}>Mandar o Pix copia e cola</a>}
+              </>
             ) : (
               <div style={{ fontSize: 12.5, color: "var(--muted)" }}>Cliente sem WhatsApp na ficha. Cadastre o telefone para mandar o texto direto para ele.</div>
             )}
