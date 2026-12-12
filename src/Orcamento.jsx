@@ -97,7 +97,7 @@ function montarPDF({ v, numero, cond, descricoes, pix }, jsPDF) {
   doc.text(intro, M, y); y += intro.length * 4.85 + 6;
 
   // Ficha
-  const F = [["Cliente", v.cliente], ["Pares", N.pares ? String(N.pares) : ""], ["Válido até", fmtData(cond.validade)], ["Prazo de entrega", cond.prazo ? "até " + fmtData(cond.prazo) : ""]].filter((f) => cl(f[1]));
+  const F = [["Cliente", v.cliente], ["Pares", N.pares ? String(N.pares) : ""], ["Válido até", fmtData(cond.validade)]].filter((f) => cl(f[1]));
   const cw = (CW - 8) / Math.max(1, F.length);
   fc(WH); dc(LINE); doc.setLineWidth(0.3); doc.roundedRect(M, y, CW, 18, 2.5, 2.5, "FD");
   F.forEach((f, i) => { const x = M + 4 + i * cw; label(f[0], x, y + 7); font(10, "bold"); tc(INK); doc.text(split(f[1], cw - 4)[0], x, y + 12.5); });
@@ -268,14 +268,13 @@ async function montarImagem({ v, numero, cond, descricoes, pix }) {
   const th = N.desconto > 0 ? 150 : 128;
   rr(X0, y, BW, th, 26, PRETO);
   c.drawImage(calc, X0 + 32, y + (th - 92) / 2, 96, 92);
-  c.fillStyle = "#3A3733"; c.fillRect(X0 + 168, y + 22, 2, th - 44); c.fillRect(X0 + 580, y + 22, 2, th - 44);
-  const meioX = X0 + 374;
+  c.fillStyle = "#3A3733"; c.fillRect(X0 + 168, y + 22, 2, th - 44);
+  // Sem taxa de entrega, o bloco fica só com o total.
   if (taxa > 0) {
+    const meioX = X0 + 374;
+    c.fillRect(X0 + 580, y + 22, 2, th - 44);
     T("TAXA DE BUSCA E ENTREGA", meioX, y + th / 2 - 14, { f: MS(600, 22), cor: BRANCO, al: "center" });
     T(brl(taxa), meioX, y + th / 2 + 34, { f: MS(900, 46), cor: BRANCO, al: "center" });
-  } else {
-    T("PRAZO DE ENTREGA", meioX, y + th / 2 - 14, { f: MS(600, 22), cor: BRANCO, al: "center" });
-    T(cond.prazo ? "até " + fmtData(cond.prazo).slice(0, 5) : "a combinar", meioX, y + th / 2 + 34, { f: MS(900, 44), cor: BRANCO, al: "center" });
   }
   const totX = X1 - 40;
   T("TOTAL DO ORÇAMENTO:", totX, y + 44, { f: MS(600, 24), cor: BRANCO, al: "right" });
@@ -318,7 +317,7 @@ async function montarImagem({ v, numero, cond, descricoes, pix }) {
   }
 
   // Prazo, validade e condições
-  const info = [cond.prazo && taxa > 0 ? "Entrega até " + fmtData(cond.prazo) : null, "Válido até " + fmtData(cond.validade), String(cond.pagamento || "").trim() ? "Pagamento: " + cond.pagamento.trim() : null].filter(Boolean).join("   ·   ");
+  const info = ["Válido até " + fmtData(cond.validade), String(cond.pagamento || "").trim() ? "Pagamento: " + cond.pagamento.trim() : null].filter(Boolean).join("   ·   ");
   quebra(info, BW - 20, MS(600, 24)).forEach((l) => { y += 8; T(l, W / 2, y + 22, { f: MS(600, 24), al: "center" }); y += 30; });
   if (String(cond.obs || "").trim()) quebra(cond.obs.trim(), BW - 20, MS(500, 22)).forEach((l) => { y += 4; T(l, W / 2, y + 22, { f: MS(500, 22), cor: "#4A4540", al: "center" }); y += 28; });
   y += 18;
@@ -345,7 +344,6 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
   const N = numerosDaVenda(v);
   const emissao = hoje();
   const [validadeDias, setValidadeDias] = useState(String(prefs.validadeDias || 7));
-  const [prazo, setPrazo] = useState(prazoSugerido || somarDias(v.data || emissao, 5));
   const [pagamento, setPagamento] = useState(prefs.pagamento || "");
   const [obs, setObs] = useState("");
   const [pdf, setPdf] = useState(null); // arquivo gerado: imagem ou PDF
@@ -371,7 +369,6 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
     "",
     `*Total: ${brl(N.total)}*`,
     ...(N.pago > 0 && N.falta > 0 ? [`Sinal pago: ${brl(N.pago)} · falta ${brl(N.falta)}`] : []),
-    prazo ? `Prazo de entrega: até ${fmtData(prazo)}` : null,
     pagamento.trim() ? `Pagamento: ${pagamento.trim()}` : null,
     `Válido até ${fmtData(validade)}`,
     ...(obs.trim() ? ["", obs.trim()] : []),
@@ -386,7 +383,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
     try {
       const QR = comPix ? await import("qrcode") : null;
       const pix = comPix ? { valor: valorPix, codigo: codigoPix, qr: await (QR.default || QR).toDataURL(codigoPix, { margin: 1, width: 600, errorCorrectionLevel: "M" }) } : null;
-      const dados = { v, numero, descricoes, pix, cond: { emissao, validade, prazo, pagamento, obs, pares } };
+      const dados = { v, numero, descricoes, pix, cond: { emissao, validade, pagamento, obs, pares } };
       if (tipo === "imagem") {
         const blob = await montarImagem(dados);
         setPdf(new File([blob], nomeArquivo.replace(/\.pdf$/, ".jpg"), { type: "image/jpeg" }));
@@ -440,10 +437,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>Valores puxados da venda. Para mudar, edite a venda.</div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 10 }}>
-            <label><span style={S.lbl}>Prazo de entrega</span><input type="date" style={S.inp} value={prazo} onChange={mudou(setPrazo)} /></label>
-            <label><span style={S.lbl}>Válido por (dias)</span><input inputMode="numeric" style={S.inp} value={validadeDias} onChange={mudou(setValidadeDias)} /></label>
-          </div>
+          <label><span style={S.lbl}>Válido por (dias)</span><input inputMode="numeric" style={S.inp} value={validadeDias} onChange={mudou(setValidadeDias)} /></label>
           <label><span style={S.lbl}>Forma de pagamento</span><input style={S.inp} value={pagamento} placeholder="Ex.: Pix ou cartão" onChange={mudou(setPagamento)} /></label>
           <label><span style={S.lbl}>Observações (opcional)</span><textarea style={{ ...S.inp, minHeight: 64, resize: "vertical" }} value={obs} placeholder="Ex.: coleta e entrega inclusas." onChange={mudou(setObs)} /></label>
 
