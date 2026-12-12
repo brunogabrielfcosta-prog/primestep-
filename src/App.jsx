@@ -4,6 +4,7 @@ import { Plus, Trash2, Pencil, X, TrendingUp, TrendingDown, Wallet, Check, Clock
 import { createClient } from "@supabase/supabase-js";
 import ControlePessoal from "./ControlePessoal.jsx";
 import { RelatorioModal, carregarRelatorios } from "./Relatorio.jsx";
+import { OrcamentoModal } from "./Orcamento.jsx";
 
 // Conexão com o banco de dados da Prime Step (Supabase).
 // A chave abaixo é a chave pública ("anon"), feita para ser usada no navegador.
@@ -87,6 +88,13 @@ const CATALOGO_SERVICOS = [
     descricao: "Busca e/ou entrega do par na casa do cliente. Valor base — ajuste conforme a distância.",
   },
 ];
+
+// Descrição de cada serviço como aparece no orçamento do cliente (sem as notas internas do catálogo).
+const DESCRICAO_ORCAMENTO = {
+  ...Object.fromEntries(CATALOGO_SERVICOS.map((s) => [s.nome, s.descricao])),
+  "Tingir roupa": "Tingimento de peça de roupa (camiseta, moletom, calça).",
+  "Taxa de Entrega": "Busca e entrega do par na sua casa.",
+};
 
 // Conta do entregador: entregas a partir desta data entram no "a pagar". O que veio antes já foi acertado.
 const INICIO_CONTA_ENTREGADOR = "2026-10-23";
@@ -1038,6 +1046,7 @@ function EntryModal({ type, initial, onSave, onClose, clientes = [], podeCadastr
 
   function handleSubmit(e) {
     e.preventDefault();
+    const gerarOrcamento = isVenda && e.nativeEvent?.submitter?.dataset?.orcamento === "1";
     if (!nome.trim()) {
       setError(isVenda ? "Informe o cliente." : "Informe a descrição.");
       return;
@@ -1077,6 +1086,7 @@ function EntryModal({ type, initial, onSave, onClose, clientes = [], podeCadastr
         }
       }
       onSave({
+        gerarOrcamento,
         id: initial?.id || uid(), data, cliente: nome.trim(), status, itens: itensClean, valor: totalClean,
         origem: origem || null, pares: paresValor,
         clienteId: clienteId || null, dadosCliente,
@@ -1577,6 +1587,18 @@ function EntryModal({ type, initial, onSave, onClose, clientes = [], podeCadastr
             >
               Salvar registro
             </button>
+            {isVenda && !initial?.assinaturaId && (
+              <button
+                type="submit"
+                data-orcamento="1"
+                style={{
+                  padding: "11px 14px", borderRadius: 5, border: "1px solid var(--ink)", cursor: "pointer",
+                  background: "#FFFDF8", color: "var(--ink)", fontFamily: "Inter, sans-serif", fontWeight: 600, fontSize: 13.5,
+                }}
+              >
+                Salvar e gerar orçamento
+              </button>
+            )}
           </form>
         </LedgerCard>
       </div>
@@ -3014,7 +3036,7 @@ function ResumoDoMes({ vendas, despesas, clientes, mesKey, mesLabel, alvo }) {
 }
 
 // ---------- Operacional: onde estão os pares ----------
-function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, onEditar, onExcluir, onAdicionarVenda }) {
+function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, onEditar, onExcluir, onAdicionarVenda, onOrcamento }) {
   const [verEntregues, setVerEntregues] = useState(false);
   const [busca, setBusca] = useState("");
   // Relatórios de antes e depois: quais pedidos já têm e qual está aberto.
@@ -3145,6 +3167,7 @@ function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, o
           {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => { onProducao(p, "pronto"); sugerirRelatorio(p, "Voltou pronto! Tire as fotos de depois e monte o relatório."); }}>Voltou pronto</button>}
           {p.etapa === "terceirizado" && <button style={btn(false)} onClick={() => onMover(p, "primestep")}>Voltou (falta terminar)</button>}
           {p.etapa !== "entregue" && <button style={btn(prod === "pronto")} onClick={() => { onMover(p, "entregue"); sugerirRelatorio(p, "Entregue! Falta mandar o relatório de antes e depois para o cliente."); }}>Entreguei ✓</button>}
+          {venda && onOrcamento && p.etapa !== "entregue" && <button style={btn(false)} onClick={() => onOrcamento(venda, p)}>Orçamento</button>}
           <button style={{ ...btn(false), ...(relatorios[p.id]?.enviado ? { borderColor: "var(--green)", color: "var(--green)" } : {}) }} onClick={() => abrirRelatorio(p)}>
             {relatorios[p.id]?.enviado ? "Antes e depois ✓" : relatorios[p.id] ? "Antes e depois (rascunho)" : "Antes e depois"}
           </button>
@@ -3550,6 +3573,7 @@ function PrimeStepApp() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("dashboard");
   const [modal, setModal] = useState(null); // {type: 'venda'|'despesa'|'assinatura'|'pedido', initial?}
+  const [orcamento, setOrcamento] = useState(null); // {v: venda, pedido?, telefone?}
   const now = new Date();
   const [monthFilter, setMonthFilter] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
 
@@ -3670,9 +3694,10 @@ function PrimeStepApp() {
 
   function handleSaveEntry(entrada) {
     let entry = entrada;
+    let orcamentoDepois = null;
     if (modal.type === "venda") {
       // Liga a venda à ficha do cliente; se for um cliente novo, cria a ficha na hora.
-      const { dadosCliente, ...venda } = entrada;
+      const { dadosCliente, gerarOrcamento, ...venda } = entrada;
       if (clientesOk && !venda.assinaturaId) {
         const dados = dadosCliente
           ? { ...dadosCliente, instagram: (dadosCliente.instagram || "").trim().replace(/^@/, "") }
@@ -3701,10 +3726,12 @@ function PrimeStepApp() {
       const exists = vendas.some((v) => v.id === entry.id);
       persistVendas(exists ? vendas.map((v) => (v.id === entry.id ? entry : v)) : [entry, ...vendas], { type: "upsert", item: entry });
       // Venda nova com pares: entra no controle do Operacional, no lugar onde o tênis está.
+      let novoPedido = null;
       if (!exists && ondeEsta && !entry.assinaturaId && paresDaVenda(entry) > 0) {
-        const novo = pedidoDaVenda(entry, ondeEsta, proximoCodigo(pedidos));
-        persistPedidos([novo, ...pedidos], { type: "upsert", item: novo });
+        novoPedido = pedidoDaVenda(entry, ondeEsta, proximoCodigo(pedidos));
+        persistPedidos([novoPedido, ...pedidos], { type: "upsert", item: novoPedido });
       }
+      if (gerarOrcamento) orcamentoDepois = { v: entry, pedido: novoPedido, telefone: dadosCliente?.telefone };
     } else if (modal.type === "despesa") {
       const exists = despesas.some((d) => d.id === entry.id);
       persistDespesas(exists ? despesas.map((d) => (d.id === entry.id ? entry : d)) : [entry, ...despesas], { type: "upsert", item: entry });
@@ -3717,6 +3744,7 @@ function PrimeStepApp() {
       persistPedidos(exists ? pedidos.map((p) => (p.id === entry.id ? entry : p)) : [entry, ...pedidos], { type: "upsert", item: entry });
     }
     setModal(null);
+    if (orcamentoDepois) setOrcamento(orcamentoDepois);
   }
 
   function deleteVenda(id) {
@@ -4870,6 +4898,7 @@ function PrimeStepApp() {
                 onEditar={(p) => setModal({ type: "pedido", initial: p })}
                 onExcluir={deletePedido}
                 onAdicionarVenda={adicionarVendaAoControle}
+                onOrcamento={(v, p) => setOrcamento({ v, pedido: p })}
               />
             )}
 
@@ -5029,6 +5058,14 @@ function PrimeStepApp() {
                             </span>
                             {v.custo == null && v.custoEntrega == null && !v.assinaturaId ? " (sem custo lançado)" : ""}
                           </span>
+                          {!v.assinaturaId && (
+                            <button
+                              onClick={() => setOrcamento({ v })}
+                              style={{ marginTop: 6, padding: "5px 10px", borderRadius: 4, border: "1px solid var(--paper-line)", background: "#FFFDF8", color: "var(--ink)", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "Inter, sans-serif" }}
+                            >
+                              Orçamento
+                            </button>
+                          )}
                         </span>
                         <span
                           style={{
@@ -5126,6 +5163,23 @@ function PrimeStepApp() {
         />
       )}
       {mostrarUsuarios && <UsuariosModal admin={ehAdmin} onClose={() => setMostrarUsuarios(false)} />}
+      {orcamento && (() => {
+        const v = orcamento.v;
+        const ped = orcamento.pedido || pedidos.find((p) => p.vendaId === v.id);
+        const ficha = (v.clienteId && clientes.find((c) => c.id === v.clienteId)) || clientes.find((c) => normalizarNome(c.nome) === normalizarNome(v.cliente));
+        return (
+          <OrcamentoModal
+            key={v.id}
+            venda={v}
+            codigo={ped?.codigo}
+            pares={paresDaVenda(v)}
+            prazoSugerido={ped?.prazo}
+            telefone={telefoneWhats(ficha?.telefone || orcamento.telefone)}
+            descricoes={DESCRICAO_ORCAMENTO}
+            onClose={() => setOrcamento(null)}
+          />
+        );
+      })()}
       {mostrarAReceber && (
         <AReceberModal
           vendas={vendas}

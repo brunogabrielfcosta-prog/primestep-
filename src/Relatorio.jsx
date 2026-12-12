@@ -167,7 +167,7 @@ function montarPDF(D, base, jsPDF, imgs) {
         badge(cl(par.estado), wx + doc.getTextWidth(cl(par.estado)) + 7, y, false); y += 10;
       }
       if ((par.diag || []).length) { label("Pontos identificados", M, y + 2); y += 5; chips(par.diag); }
-      if (cl(par.diagObs)) { font(9.5, "normal"); tc(INK); const l = split(par.diagObs, CW); ensure(l.length * 4.6 + 4); doc.text(l, M, y + 3.5); y += l.length * 4.6 + 3; }
+      if (cl(par.diagObs)) { font(9.5, "normal"); tc(INK); const l = split(par.diagObs, CW); ensure(l.length * 4.6 + 4); font(9.5, "normal"); tc(INK); doc.text(l, M, y + 3.5); y += l.length * 4.6 + 3; }
       y += 4;
     }
     const areas = areasDe(par);
@@ -214,7 +214,7 @@ function montarPDF(D, base, jsPDF, imgs) {
   }
   if (cl(D.msg)) {
     font(11, "bold"); const l = split(D.msg, CW - 12), bh = l.length * 5 + 12; ensure(bh + 10);
-    fc(INK); doc.roundedRect(M, y, CW, bh, 2.5, 2.5, "F"); tc(WH); doc.text(l, M + 6, y + 8.5); y += bh + 6;
+    fc(INK); doc.roundedRect(M, y, CW, bh, 2.5, 2.5, "F"); font(11, "bold"); tc(WH); doc.text(l, M + 6, y + 8.5); y += bh + 6;
     if (cl(D.tecnico)) { font(8.5, "normal"); tc(MUT); doc.text("Serviço executado por " + cl(D.tecnico), M, y); }
   }
   const n = doc.getNumberOfPages();
