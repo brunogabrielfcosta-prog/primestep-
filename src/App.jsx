@@ -105,8 +105,8 @@ const ENTREGADORES = [
   { nome: "Kauã", valorCorrida: 20 }, // de carro
   { nome: "VIP Entregas", valorCorrida: null }, // empresa de entregas; valor varia por corrida
 ];
-const TERCEIRIZADOS = ["Sapataria do Futuro", "Sapataria América"];
-const CATEGORIAS_DESPESA = ["Produtos e insumos", "Entregas", "Tráfego pago", "Aluguel", "Salários", "Marketing", "Impostos", "Equipamentos", "Outros"];
+const TERCEIRIZADOS = ["Sapataria do Futuro", "Sapataria América", "Sapateiro Lourenço"];
+const CATEGORIAS_DESPESA = ["Produtos e insumos", "Entregas", "Terceirizado", "Tráfego pago", "Aluguel", "Salários", "Marketing", "Impostos", "Equipamentos", "Outros"];
 
 // De onde o cliente veio. Para mudar as opções, é só editar esta lista.
 const ORIGENS_CLIENTE = ["Tráfego", "Instagram", "Facebook", "WhatsApp", "Pessoal", "Indicação"];
@@ -414,8 +414,9 @@ function contaDosEntregadores(vendas, despesas, pagamentos) {
   (pagamentos || []).forEach((p) => conta(p.entregador).pagamentos.push(p));
   return fecharContas(contas);
 }
-// Serviços feitos por cada sapataria (custo lançado na venda) menos o que já foi pago a ela.
-function contaDosTerceirizados(vendas, pagamentos) {
+// Serviços feitos por cada sapataria (custo lançado na venda ou dívida lançada em Despesas › Terceirizado)
+// menos o que já foi pago a ela.
+function contaDosTerceirizados(vendas, pagamentos, despesas = []) {
   const contas = {};
   const conta = (nome) => {
     const k = chaveEntregador(nome);
@@ -426,6 +427,10 @@ function contaDosTerceirizados(vendas, pagamentos) {
     // Toda venda com sapataria escolhida entra no "a pagar", de qualquer data, até ser paga.
     if (v.terceirizado && Number(v.custo || 0) > 0)
       conta(v.terceirizado).entregas.push({ id: `v-${v.id}`, data: v.data, descricao: v.cliente, valor: Number(v.custo), venda: v });
+  });
+  despesas.forEach((d) => {
+    if (d.terceirizado && d.categoria === "Terceirizado" && Number(d.valor || 0) > 0)
+      conta(d.terceirizado).entregas.push({ id: `d-${d.id}`, data: d.data, descricao: d.descricao, valor: Number(d.valor), despesa: d });
   });
   (pagamentos || []).forEach((p) => conta(p.terceirizado).pagamentos.push(p));
   return fecharContas(contas);
@@ -566,7 +571,7 @@ async function deleteClienteRow(id) {
   if (error) avisarErro("excluir o cliente", error);
 }
 function rowToDespesa(row) {
-  return { id: row.id, data: row.data, descricao: row.descricao, categoria: row.categoria, valor: Number(row.valor), entregador: row.entregador || null };
+  return { id: row.id, data: row.data, descricao: row.descricao, categoria: row.categoria, valor: Number(row.valor), entregador: row.entregador || null, terceirizado: row.terceirizado || null };
 }
 function rowToAssinatura(row) {
   return {
@@ -689,7 +694,7 @@ async function deleteVendaRow(id) {
 }
 async function upsertDespesa(d) {
   const base = { id: d.id, data: d.data, descricao: d.descricao, categoria: d.categoria, valor: d.valor };
-  let { error } = await supabase.from("despesas").upsert({ ...base, entregador: d.entregador || null });
+  let { error } = await supabase.from("despesas").upsert({ ...base, entregador: d.entregador || null, terceirizado: d.terceirizado || null });
   // Sem a coluna do entregador no banco, salva o resto da despesa.
   if (error && (error.code === "PGRST204" || /column/i.test(error.message || ""))) ({ error } = await supabase.from("despesas").upsert(base));
   if (error) avisarErro("salvar a despesa", error);
@@ -1105,9 +1110,14 @@ function EntryModal({ type, initial, onSave, onClose, clientes = [], podeCadastr
         setError("Informe um valor válido.");
         return;
       }
+      if (categoria === "Terceirizado" && !terceirizado.trim()) {
+        setError("Escolha para quem você está devendo.");
+        return;
+      }
       onSave({
         id: initial?.id || uid(), data, valor: v, descricao: nome.trim(), categoria,
         entregador: categoria === "Entregas" && entregador.trim() ? entregador.trim() : null,
+        terceirizado: categoria === "Terceirizado" && terceirizado.trim() ? terceirizado.trim() : null,
       });
     }
   }
@@ -1517,7 +1527,7 @@ function EntryModal({ type, initial, onSave, onClose, clientes = [], podeCadastr
                             ))}
                           </select>
                           <span style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: "var(--muted)" }}>
-                            {terceirizado ? `O custo entra no "a pagar" da ${terceirizado}.` : "Sem sapataria: o custo entra no lucro, mas não na conta de ninguém."}
+                            {terceirizado ? `O custo entra no "a pagar" de ${terceirizado}.` : "Sem sapataria: o custo entra no lucro, mas não na conta de ninguém."}
                           </span>
                         </Field>
                       )}
@@ -1567,6 +1577,17 @@ function EntryModal({ type, initial, onSave, onClose, clientes = [], podeCadastr
                     </datalist>
                     <span style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: "var(--muted)", lineHeight: 1.4 }}>
                       Use para entrega que não é de uma venda (buscar material, levar na terceirizada). Para registrar que você <strong>pagou</strong> o entregador, use o botão "Paguei" na conta do entregador, não lance aqui.
+                    </span>
+                  </Field>
+                )}
+                {categoria === "Terceirizado" && (
+                  <Field label="Estou devendo para">
+                    <input list="lista-terceirizados-desp" value={terceirizado} onChange={(e) => setTerceirizado(e.target.value)} placeholder="Escolha ou digite o nome" style={inputStyle} />
+                    <datalist id="lista-terceirizados-desp">
+                      {TERCEIRIZADOS.map((n) => <option key={n} value={n} />)}
+                    </datalist>
+                    <span style={{ fontFamily: "Inter, sans-serif", fontSize: 11.5, color: "var(--muted)", lineHeight: 1.4 }}>
+                      Na descrição, diga qual foi o serviço (ex.: colagem do solado do Jordan do Lucas). O valor entra como "a pagar" na conta das sapatarias e como gasto do mês. Quando pagar, use o botão "Paguei" na conta, não lance de novo aqui.
                     </span>
                   </Field>
                 )}
@@ -2860,7 +2881,7 @@ function montarRecadoDoDia({ vendas, pedidos, clientes, alvo, hoje, melhorDiaSem
     .forEach((c) => {
       itens.push({
         tom: "info",
-        texto: `Falta pagar ${formatBRL(c.falta)} à ${c.nome} (${c.pendentes.length} serviço${c.pendentes.length === 1 ? "" : "s"}). Acerte em Despesas › Conta das sapatarias.`,
+        texto: `Falta pagar ${formatBRL(c.falta)} para ${c.nome} (${c.pendentes.length} serviço${c.pendentes.length === 1 ? "" : "s"}). Acerte em Despesas › Conta das sapatarias.`,
       });
     });
   return itens;
@@ -4040,7 +4061,7 @@ function PrimeStepApp() {
     () => contaDosEntregadores(vendas, despesas, pagamentosEntregador),
     [vendas, despesas, pagamentosEntregador]
   );
-  const contasTerceirizado = useMemo(() => contaDosTerceirizados(vendas, pagamentosTerceirizado), [vendas, pagamentosTerceirizado]);
+  const contasTerceirizado = useMemo(() => contaDosTerceirizados(vendas, pagamentosTerceirizado, despesas), [vendas, pagamentosTerceirizado, despesas]);
   const recadoDoDia = useMemo(() => {
     const hoje = new Date();
     const mesHoje = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}`;
@@ -4996,9 +5017,9 @@ function PrimeStepApp() {
             {tab === "despesas" && (
               <ContaEntregadorCard
                 titulo="Conta das sapatarias (terceirizado)"
-                prep="à"
+                prep="para"
                 prefixoVenda="Serviço"
-                vazio='Nenhum serviço terceirizado na conta ainda. Ao lançar uma venda com custo, escolha em "Quem fez o serviço" a sapataria: o valor entra aqui como "a pagar".'
+                vazio='Nenhum serviço terceirizado na conta ainda. Ao lançar uma venda com custo, escolha em "Quem fez o serviço" a sapataria, ou lance em Novo gasto › Terceirizado: o valor entra aqui como "a pagar".'
                 semTabela="A tabela de pagamentos das sapatarias ainda não existe no banco. Fale com o Claude para criar."
                 rodape="O custo de cada serviço já entra nas despesas do mês (terceirização). O pagamento só acerta a conta com a sapataria, não conta como despesa de novo."
                 contas={contasTerceirizado}
@@ -5006,7 +5027,7 @@ function PrimeStepApp() {
                 onPagar={registrarPagamentoTerceirizado}
                 onDesfazer={desfazerPagamentoTerceirizado}
                 onAbrirVenda={(v) => setModal({ type: "venda", initial: v })}
-                onAbrirDespesa={() => {}}
+                onAbrirDespesa={(d) => setModal({ type: "despesa", initial: d })}
               />
             )}
             {tab === "despesas" && (() => {
