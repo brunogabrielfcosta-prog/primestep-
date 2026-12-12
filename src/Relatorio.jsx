@@ -1,6 +1,8 @@
 // Relatório de antes e depois: fotos por área do tênis, o que foi feito e o resultado.
 // Os dados ficam na tabela `relatorios` (um por pedido) e as fotos no bucket privado `relatorios`.
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import imgTopo from "./assets/orcamento/topo.jpg";
+import imgRodape from "./assets/orcamento/rodape.jpg";
 
 const P = {
   geral: ["Higienização completa", "Desodorização", "Impermeabilização", "Secagem controlada"],
@@ -66,212 +68,276 @@ function prepararFoto(file) {
 }
 const blobParaDataURL = (b) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
 
-// ---------------------------------------------------------------- PDF
-function montarPDF(D, base, jsPDF, imgs) {
-  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
-  const W = 210, H = 297, M = 14, CW = W - 2 * M;
-  const INK = [17, 17, 17], MUT = [110, 110, 104], LINE = [212, 212, 206], BG = [245, 245, 242], PH = [230, 230, 226], WH = [255, 255, 255];
-  const fc = (c) => doc.setFillColor(...c), dc = (c) => doc.setDrawColor(...c), tc = (c) => doc.setTextColor(...c);
-  const font = (s, w) => { doc.setFont("helvetica", w || "normal"); doc.setFontSize(s); };
-  const cl = (s) => String(s || "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/•/g, "-").replace(/[^\x00-\xFF]/g, "").trim();
-  const split = (t, w) => doc.splitTextToSize(cl(t), w);
-  const fmt = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : cl(d); };
-  let y = 0;
-  const bg = () => { fc(BG); doc.rect(0, 0, W, H, "F"); };
-  const logo = (x, yy, k) => {
-    font(19 * k, "bold"); tc(INK); const t = "primestep", tw = doc.getTextWidth(t);
-    dc(INK); doc.setLineWidth(0.55 * k); doc.rect(x, yy, tw + 8 * k, 10.5 * k); doc.text(t, x + 4 * k, yy + 7.2 * k);
-    font(5.3 * k, "normal"); doc.setCharSpace(1.05 * k); doc.text("PREMIUM SNEAKER CARE", x + 0.3 * k, yy + 15 * k); doc.setCharSpace(0);
-  };
-  const ped = cl(base.codigo);
-  const mini = () => {
-    logo(M, 9, 0.55);
-    if (multi) {
-      // Com vários tênis, toda página tem o atalho de volta para o índice da capa.
-      const t = "« Voltar aos tênis"; font(8.5, "bold"); tc(INK);
-      const tw = doc.getTextWidth(t); doc.text(t, W - M, 15, { align: "right" }); doc.link(W - M - tw - 3, 9, tw + 6, 9, { pageNumber: 1 });
-    } else {
-      font(8, "normal"); tc(MUT);
-      doc.text([ped ? "Pedido " + ped : "", cl(base.cliente)].filter(Boolean).join("  ·  "), W - M, 15, { align: "right" });
-    }
-    dc(LINE); doc.setLineWidth(0.3); doc.line(M, 21, W - M, 21);
-  };
-  const newPage = () => { doc.addPage(); bg(); mini(); y = 29; };
-  const ensure = (h) => { if (y + h > H - 17) newPage(); };
-  const sec = (t, need) => { ensure(need || 16); font(12.5, "bold"); tc(INK); doc.text(cl(t), M, y + 4.5); const w = doc.getTextWidth(cl(t)); dc(LINE); doc.setLineWidth(0.3); doc.line(M + w + 4, y + 3.2, W - M, y + 3.2); y += 10; };
-  const label = (t, x, yy) => { font(6.8, "bold"); tc(MUT); doc.setCharSpace(0.35); doc.text(cl(t).toUpperCase(), x, yy); doc.setCharSpace(0); };
-  const badge = (t, xr, yy, filled) => {
-    font(7.5, "bold"); const w = doc.getTextWidth(t) + 7, x = xr - w;
-    if (filled) { fc(INK); doc.roundedRect(x, yy, w, 6, 3, 3, "F"); tc(WH); } else { dc(INK); doc.setLineWidth(0.35); doc.roundedRect(x, yy, w, 6, 3, 3, "S"); tc(INK); }
-    doc.text(t, x + 3.5, yy + 4.1); return w;
-  };
-  const chips = (list) => {
-    font(8.5, "normal"); let x = M;
-    list.forEach((t) => { t = cl(t); const w = doc.getTextWidth(t) + 7; if (x + w > W - M) { x = M; y += 8; }
-      dc(INK); doc.setLineWidth(0.3); fc(WH); doc.roundedRect(x, y, w, 6.2, 3.1, 3.1, "FD"); tc(INK); doc.text(t, x + 3.5, y + 4.25); x += w + 2.5; });
-    y += 8;
-  };
-  const ficha = (F) => {
-    F = F.filter((f) => cl(f[1])); if (!F.length) return;
-    const cols = 3, cw = (CW - 8) / cols, rows = [];
-    for (let i = 0; i < F.length; i += cols) rows.push(F.slice(i, i + cols));
-    font(10, "bold");
-    const rh = rows.map((r) => 6 + Math.max(...r.map((f) => Math.min(2, split(f[1], cw - 4).length))) * 4.4 + 2);
-    const bh = rh.reduce((a, b) => a + b, 0) + 4;
-    ensure(bh + 4);
-    fc(WH); dc(LINE); doc.setLineWidth(0.3); doc.roundedRect(M, y, CW, bh, 2.5, 2.5, "FD");
-    let yy = y + 3;
-    rows.forEach((r, ri) => { r.forEach((f, ci) => { const x = M + 4 + ci * cw; label(f[0], x, yy + 4); font(10, "bold"); tc(INK); doc.text(split(f[1], cw - 4).slice(0, 2), x, yy + 9); }); yy += rh[ri]; });
-    y += bh + 8;
-  };
+// ---------------------------------------------------------------- PDF com a arte da PrimeStep
+// Cada página é desenhada como imagem (mesma arte do orçamento) e vira uma página A4 do PDF.
+function carregarImg(src) { return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; }); }
+async function carregarFontes() {
+  if (!document.getElementById("fonte-montserrat")) {
+    const l = document.createElement("link"); l.id = "fonte-montserrat"; l.rel = "stylesheet";
+    l.href = "https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap";
+    document.head.appendChild(l);
+  }
+  try { await Promise.race([Promise.all(["900 40px Montserrat", "800 40px Montserrat", "700 30px Montserrat", "600 24px Montserrat", "500 22px Montserrat"].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 4000))]); } catch (e) { /* fonte do sistema */ }
+}
+
+async function montarPDF(D, base, jsPDF, imgs) {
+  const [topo, rodape] = await Promise.all([carregarImg(imgTopo), carregarImg(imgRodape), carregarFontes()]);
+  const fotos = {};
+  await Promise.all(Object.entries(imgs).filter(([, u]) => u).map(async ([p, u]) => { try { fotos[p] = await carregarImg(u); } catch (e) { /* foto inválida */ } }));
+
+  const PW = 1063, PH = 1503, X0 = 38, X1 = 1025, BW = X1 - X0, ESC = 1.5, TOPO = 175, LIM = PH - 78;
+  const PRETO = "#0B0A09", BEGE = "#EED9BE", CINZA = "#BDB5AA", BRANCO = "#FFFFFF", ESCURO = "#3F3A35";
+  const MS = (peso, px) => `${peso} ${px}px Montserrat, "Arial Black", Arial, sans-serif`;
   const pares = D.pares || [];
   const multi = pares.length > 1;
-  const letra = (i) => String.fromCharCode(65 + (i % 26));
-  const paginaAtual = () => doc.getCurrentPageInfo().pageNumber;
-  const alvos = []; // áreas clicáveis da capa: {page, x, y, w, h, destino}
-  const destinos = {};
   const areasDe = (par) => (par.areas || []).filter(temConteudo);
+  const nomeTenis = (par, i) => (String(par.modelo || "").trim() || `Tênis ${i + 1}`);
+  const fmt = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
+  const paginas = [], links = [], destinos = {};
+  let c, y, semRodapeTexto = new Set();
 
-  // Capa
-  bg(); logo(M, 14, 1);
-  font(7.5, "bold"); tc(MUT); doc.text("RELATÓRIO DE SERVIÇO", W - M, 17.5, { align: "right" });
-  font(12, "bold"); tc(INK); if (ped) doc.text("Pedido " + ped, W - M, 24, { align: "right" });
-  font(8.5, "normal"); tc(MUT); if (D.entrega) doc.text("Entregue em " + fmt(D.entrega), W - M, 29, { align: "right" });
-  y = 46; font(25, "bold"); tc(INK); doc.text("Antes e depois,", M, y); doc.text("detalhe por detalhe.", M, y + 9.5); y += 17;
-  font(10, "normal"); tc(MUT);
-  const nome1 = cl(base.cliente).split(" ")[0];
-  const intro = split(`${nome1 ? nome1 + ", este" : "Este"} relatório mostra cada área ${multi ? "dos seus pares" : "do seu par"} como chegou e como foi entregue, o que foi feito em cada uma e o que o material permite. Assim você vê exatamente o trabalho realizado.`, CW);
-  doc.text(intro, M, y); y += intro.length * 4.85 + 6;
-  const p0 = pares[0] || {};
-  ficha([
-    ["Cliente", base.cliente],
-    ...(multi ? [["Tênis", String(pares.length)]] : [["Modelo", p0.modelo], ["Cor", p0.cor], ["Tamanho", p0.tamanho], ["Material", p0.material]]),
-    ["Serviço contratado", D.servico], ["Entrada", fmt(D.entrada)], ["Entrega", fmt(D.entrega)], ["Responsável", D.tecnico],
-  ]);
+  const T = (s, x, yy, { f = MS(600, 24), cor = PRETO, al = "left", esp = 0 } = {}) => {
+    s = String(s ?? ""); c.font = f; c.fillStyle = cor; c.textBaseline = "alphabetic";
+    if (!esp) { c.textAlign = al; c.fillText(s, x, yy); return c.measureText(s).width; }
+    c.textAlign = "left"; let w = 0; for (const ch of s) w += c.measureText(ch).width + esp; w -= esp;
+    let xx = al === "right" ? x - w : al === "center" ? x - w / 2 : x;
+    for (const ch of s) { c.fillText(ch, xx, yy); xx += c.measureText(ch).width + esp; }
+    return w;
+  };
+  const larg = (s, f) => { c.font = f; return c.measureText(String(s ?? "")).width; };
+  const caber = (s, w, peso, px, min) => { let p = px; while (p > min && larg(s, MS(peso, p)) > w) p -= 2; return MS(peso, p); };
+  const quebra = (s, w, f) => { c.font = f; const out = []; String(s || "").split("\n").forEach((par) => { let l = ""; par.split(/\s+/).filter(Boolean).forEach((p) => { const t = l ? l + " " + p : p; if (c.measureText(t).width > w && l) { out.push(l); l = p; } else l = t; }); if (l) out.push(l); }); return out; };
+  const forma = (x, yy, w, h, r) => { c.beginPath(); if (c.roundRect) c.roundRect(x, yy, w, h, r); else c.rect(x, yy, w, h); };
+  const rr = (x, yy, w, h, r, fill, stroke, lw = 3) => { forma(x, yy, w, h, r); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw; c.stroke(); } };
+  const fita = (txt, x, yy, { f = MS(800, 26), cor = BEGE, tc = PRETO } = {}) => {
+    const w = larg(txt, f) + 52, h = 46;
+    c.fillStyle = cor; c.beginPath(); c.moveTo(x, yy + 4); c.lineTo(x + w, yy); c.lineTo(x + w - 9, yy + h / 2); c.lineTo(x + w, yy + h); c.lineTo(x, yy + h - 2); c.lineTo(x + 9, yy + h / 2); c.closePath(); c.fill();
+    T(txt, x + 26, yy + h / 2 + 9, { f, cor: tc }); return w;
+  };
+  const pilula = (txt, x, yy, { f = MS(700, 20), fundo = PRETO, tc = BRANCO, borda = null } = {}) => {
+    const w = larg(txt, f) + 32; rr(x, yy, w, 40, 20, fundo, borda, 2); T(txt, x + 16, yy + 27, { f, cor: tc }); return w;
+  };
+  const pilulas = (lista, x0, maxX, opts) => { let x = x0; lista.forEach((t) => { const w = larg(t, (opts && opts.f) || MS(700, 20)) + 32; if (x + w > maxX && x > x0) { x = x0; y += 50; } pilula(t, x, y, opts); x += w + 10; }); y += 50; };
+  const alturaPilulas = (lista, w0, f = MS(700, 20)) => { let x = 0, linhas = 1; lista.forEach((t) => { const w = larg(t, f) + 32; if (x + w > w0 && x > 0) { x = 0; linhas++; } x += w + 10; }); return lista.length ? linhas * 50 : 0; };
+  const foto = (path, x, yy, w, h, r = 18) => {
+    c.save(); forma(x, yy, w, h, r); c.clip();
+    c.fillStyle = "#E3DCD2"; c.fillRect(x, yy, w, h);
+    const im = path && fotos[path];
+    if (im) {
+      // preenche a caixa sem distorcer (corta um pouco das bordas se precisar)
+      const iw = im.naturalWidth, ih = im.naturalHeight, k = Math.max(w / iw, h / ih);
+      const sw = w / k, sh = h / k; c.drawImage(im, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, yy, w, h);
+    }
+    else T("Sem foto", x + w / 2, yy + h / 2 + 8, { f: MS(600, 22), cor: "#8A8375", al: "center" });
+    c.restore();
+  };
 
-  // Resumo
+  function novaPagina(capa) {
+    const cv = document.createElement("canvas"); cv.width = PW * ESC; cv.height = PH * ESC;
+    c = cv.getContext("2d"); c.scale(ESC, ESC);
+    const g = c.createLinearGradient(0, 0, PW, 0); g.addColorStop(0, "#FCE7D2"); g.addColorStop(0.55, "#FDEBD9"); g.addColorStop(1, "#F8DBBE");
+    c.fillStyle = g; c.fillRect(0, 0, PW, PH);
+    paginas.push(cv);
+    if (capa) { c.drawImage(topo, 0, 0); y = TOPO + 40; return; }
+    // Páginas internas: faixa preta mais baixa com a marca no meio
+    c.fillStyle = PRETO; c.fillRect(0, 0, PW, 110);
+    c.drawImage(topo, (PW - 668) / 2, 0, 668, 110);
+    if (multi) {
+      const t = "‹ VOLTAR", w = larg(t, MS(800, 19)) + 32;
+      rr(PW - X0 - w, 33, w, 44, 22, BEGE); T(t, PW - X0 - w + 16, 62, { f: MS(800, 19) });
+      links.push({ page: paginas.length, x: PW - X0 - w - 10, y: 20, w: w + 20, h: 70, dest: "capa" });
+    }
+    y = 110 + 40;
+  }
+  const cabe = (h) => y + h <= LIM;
+  const ensure = (h) => { if (!cabe(h)) novaPagina(false); };
+
+  // ---------- Capa
+  novaPagina(true);
+  y = TOPO + 70;
+  T("RELATÓRIO DE SERVIÇO", PW / 2, y, { f: caber("RELATÓRIO DE SERVIÇO", BW - 20, 900, 62, 40), al: "center" });
+  y += 46;
+  const sw = T("ANTES E DEPOIS", PW / 2, y, { f: MS(600, 32), al: "center", esp: 5 });
+  c.fillStyle = PRETO; c.fillRect(X0 + 14, y - 11, (PW - sw) / 2 - X0 - 34, 2.5); c.fillRect(PW / 2 + sw / 2 + 20, y - 11, (PW - sw) / 2 - X0 - 34, 2.5);
+  y += 30;
+  // Cliente
+  const ch = 82;
+  rr(X0 + 12, y, BW - 24, ch, 16, BRANCO, PRETO, 3);
+  c.save(); forma(X0 + 12, y, BW - 24, ch, 16); c.clip(); c.fillStyle = PRETO; c.fillRect(X0 + 12, y, 304, ch); c.restore();
+  c.fillStyle = BRANCO; c.beginPath(); c.arc(X0 + 78, y + 30, 13, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.moveTo(X0 + 55, y + 64); c.quadraticCurveTo(X0 + 55, y + 45, X0 + 78, y + 45); c.quadraticCurveTo(X0 + 101, y + 45, X0 + 101, y + 64); c.closePath(); c.fill();
+  T("Cliente:", X0 + 128, y + 53, { f: MS(700, 34), cor: BRANCO });
+  T(base.cliente, X0 + 316 + (BW - 24 - 304) / 2 - 2, y + 57, { f: caber(base.cliente, BW - 24 - 304 - 40, 700, 48, 28), al: "center" });
+  y += ch + 30;
+  // Texto de abertura
+  const nome1 = String(base.cliente || "").split(" ")[0];
+  quebra(`${nome1 ? nome1 + ", aqui" : "Aqui"} está tudo o que foi feito ${multi ? "nos seus tênis" : "no seu tênis"}, área por área: como chegou, como ficou e o que o material permite.`, BW - 40, MS(500, 25))
+    .forEach((l) => { T(l, PW / 2, y + 26, { f: MS(500, 25), cor: ESCURO, al: "center" }); y += 36; });
+  y += 18;
+  // Ficha do pedido
+  const F = [["Pedido", base.codigo], ["Entrada", fmt(D.entrada)], ["Entrega", fmt(D.entrega)], ["Responsável", D.tecnico]].filter((f) => String(f[1] || "").trim());
+  const temServ = String(D.servico || "").trim();
+  if (F.length || temServ) {
+    const fh = (F.length ? 112 : 0) + (temServ ? 92 : 0);
+    rr(X0, y, BW, fh, 22, BRANCO, PRETO, 2.5);
+    const cw = BW / Math.max(1, F.length);
+    F.forEach(([a, b], i) => { const x = X0 + 30 + i * cw; T(a.toUpperCase(), x, y + 44, { f: MS(700, 18), cor: "#7A736B", esp: 1.5 }); T(b, x, y + 84, { f: caber(b, cw - 40, 800, 30, 20) }); });
+    if (temServ) { const sy = y + (F.length ? 112 : 0); if (F.length) { c.fillStyle = "#E4DED5"; c.fillRect(X0 + 30, sy - 4, BW - 60, 2); } T("SERVIÇO CONTRATADO", X0 + 30, sy + 34, { f: MS(700, 18), cor: "#7A736B", esp: 1.5 }); T(temServ, X0 + 30, sy + 72, { f: caber(temServ, BW - 60, 800, 28, 18) }); }
+    y += fh + 24;
+  }
+  // Números
   const todas = pares.flatMap(areasDe);
   const nFotos = todas.reduce((n, a) => n + (a.antes ? 1 : 0) + (a.depois ? 1 : 0), 0);
-  sec("Resumo do serviço", 40);
-  const K = [[todas.length, "áreas documentadas"], [nFotos, "fotos no relatório"], [todas.filter((a) => a.res === "Removido").length, "problemas resolvidos"], [todas.filter((a) => a.res === "Atenuado").length, "pontos atenuados"]];
-  const kw = (CW - 9) / 4;
-  K.forEach((k, i) => {
-    const x = M + i * (kw + 3); fc(i === 0 ? INK : WH); dc(i === 0 ? INK : LINE); doc.setLineWidth(0.3); doc.roundedRect(x, y, kw, 21, 2.5, 2.5, "FD");
-    font(20, "bold"); tc(i === 0 ? WH : INK); doc.text(String(k[0]), x + 4, y + 10.5);
-    font(7.8, "normal"); tc(i === 0 ? [210, 210, 205] : MUT); doc.text(split(k[1], kw - 8), x + 4, y + 15.5);
+  const K = [[multi ? pares.length : todas.length, multi ? "tênis" : "áreas"], [nFotos, "fotos"], [todas.filter((a) => a.res === "Removido").length, "resolvidos"], [todas.filter((a) => a.res === "Atenuado").length, "atenuados"]];
+  rr(X0, y, BW, 150, 26, PRETO);
+  const kw = BW / 4;
+  K.forEach(([n, l], i) => {
+    const cx = X0 + kw * i + kw / 2;
+    T(String(n), cx, y + 86, { f: MS(900, 66), cor: BEGE, al: "center" });
+    T(l.toUpperCase(), cx, y + 122, { f: MS(700, 19), cor: BRANCO, al: "center", esp: 1.5 });
+    if (i) { c.fillStyle = "#3A3733"; c.fillRect(X0 + kw * i, y + 30, 2, 90); }
   });
-  y += 29;
+  y += 150 + 34;
 
-  // Índice: um cartão por tênis, com foto, que leva direto para o antes e depois dele.
+  // Índice dos tênis
   if (multi) {
-    sec("Seus tênis", 52);
-    font(9.5, "normal"); tc(MUT); doc.text("Toque em um tênis para abrir o antes e depois completo dele.", M, y + 1); y += 7;
-    const cw2 = (CW - 6) / 2, chh = 33, tw = 36, th = 27;
+    ensure(110);
+    fita("SEUS TÊNIS", X0, y); y += 62;
+    T("Toque em um tênis para ver o antes e depois completo dele.", X0, y + 8, { f: MS(500, 23), cor: ESCURO }); y += 34;
+    const COLS = 3, gap = 18, cw = (BW - gap * (COLS - 1)) / COLS, fw = cw - 20, fh = fw * 0.75, cardH = 10 + fh + 128;
     pares.forEach((par, pi) => {
-      const col = pi % 2;
-      if (col === 0) ensure(chh + 4);
-      const x = M + col * (cw2 + 6);
+      const col = pi % COLS;
+      if (col === 0) ensure(cardH + 18);
+      const x = X0 + col * (cw + gap);
       const ar = areasDe(par);
-      const foto = (ar.find((a) => a.depois) || {}).depois || (ar.find((a) => a.antes) || {}).antes;
+      const capaFoto = (ar.find((a) => a.depois) || {}).depois || (ar.find((a) => a.antes) || {}).antes;
       const nf = ar.reduce((n, a) => n + (a.antes ? 1 : 0) + (a.depois ? 1 : 0), 0);
-      fc(WH); dc(LINE); doc.setLineWidth(0.3); doc.roundedRect(x, y, cw2, chh, 2.5, 2.5, "FD");
-      fc(PH); doc.rect(x + 3, y + 3, tw, th, "F");
-      if (foto && imgs[foto]) { try { doc.addImage(imgs[foto], "JPEG", x + 3, y + 3, tw, th, undefined, "FAST"); } catch (e) { /* foto inválida */ } }
-      const tx = x + tw + 7, tmax = cw2 - tw - 10;
-      label(`Tênis ${letra(pi)}`, tx, y + 7.5);
-      font(10.5, "bold"); tc(INK); doc.text(split(par.modelo || `Tênis ${letra(pi)}`, tmax).slice(0, 2), tx, y + 12.8);
-      font(8, "normal"); tc(MUT); doc.text(`${ar.length} área${ar.length === 1 ? "" : "s"}  ·  ${nf} foto${nf === 1 ? "" : "s"}`, tx, y + 23.5);
-      font(8, "bold"); tc(INK); doc.text("Ver antes e depois  »", tx, y + 29);
-      alvos.push({ page: paginaAtual(), x, y, w: cw2, h: chh, destino: "t" + pi });
-      if (col === 1 || pi === pares.length - 1) y += chh + 4;
+      rr(x, y, cw, cardH, 22, PRETO);
+      foto(capaFoto, x + 10, y + 10, fw, fh, 14);
+      pilula(`${pi + 1}`, x + 20, y + 20, { f: MS(800, 18), fundo: BEGE, tc: PRETO });
+      const nome = nomeTenis(par, pi);
+      T(nome, x + 20, y + 10 + fh + 44, { f: caber(nome, cw - 40, 800, 27, 17), cor: BRANCO });
+      T(`${ar.length} área${ar.length === 1 ? "" : "s"}  ·  ${nf} foto${nf === 1 ? "" : "s"}`, x + 20, y + 10 + fh + 78, { f: MS(500, 19), cor: CINZA });
+      T("VER ANTES E DEPOIS ›", x + 20, y + 10 + fh + 110, { f: MS(800, 18), cor: BEGE });
+      links.push({ page: paginas.length, x, y, w: cw, h: cardH, dest: "t" + pi });
+      if (col === COLS - 1 || pi === pares.length - 1) y += cardH + 18;
     });
-    if (cl(D.limites) || cl(D.cuidados) || cl(D.msg)) {
-      font(9, "bold"); tc(INK); const t = "Cuidados e observações finais  »"; doc.text(t, M, y + 4);
-      alvos.push({ page: paginaAtual(), x: M, y: y - 1, w: doc.getTextWidth(t) + 2, h: 7, destino: "fim" });
-      y += 10;
-    }
   }
 
-  const RESL = Object.fromEntries(RES);
-  const gap = 5, pw = (CW - gap) / 2, ph = pw * 0.75;
+  // ---------- Cada tênis
+  const RESL = { Removido: ["REMOVIDO POR COMPLETO", PRETO, BRANCO, null], Atenuado: ["ATENUADO", BEGE, PRETO, null], Limite: ["LIMITE DO MATERIAL", BRANCO, PRETO, PRETO], Ok: ["MANUTENÇÃO", BEGE, PRETO, null] };
   pares.forEach((par, pi) => {
-    if (multi) {
-      newPage(); destinos["t" + pi] = paginaAtual();
-      label(`Tênis ${letra(pi)} de ${pares.length}`, M, y + 2);
-      font(21, "bold"); tc(INK); const tl = split(par.modelo || `Tênis ${letra(pi)}`, CW).slice(0, 2); doc.text(tl, M, y + 10); y += 10 + (tl.length - 1) * 8 + 4;
-      const det = [par.cor, par.tamanho && "Tam. " + par.tamanho, par.material].map(cl).filter(Boolean).join("  ·  ");
-      if (det) { font(10, "normal"); tc(MUT); doc.text(det, M, y + 2); y += 7; }
-      const ar = areasDe(par), nf = ar.reduce((n, a) => n + (a.antes ? 1 : 0) + (a.depois ? 1 : 0), 0);
-      const st = [`${ar.length} área${ar.length === 1 ? "" : "s"}`, `${nf} foto${nf === 1 ? "" : "s"}`];
-      const nr = ar.filter((a) => a.res === "Removido").length, na = ar.filter((a) => a.res === "Atenuado").length;
-      if (nr) st.push(`${nr} resolvido${nr === 1 ? "" : "s"}`); if (na) st.push(`${na} atenuado${na === 1 ? "" : "s"}`);
-      y += 1; chips(st); y += 3;
+    if (multi) { novaPagina(false); destinos["t" + pi] = paginas.length; }
+    else ensure(260);
+    const ar = areasDe(par);
+    fita(multi ? `TÊNIS ${pi + 1} DE ${pares.length}` : "SEU TÊNIS", X0, y); y += 66;
+    const nl = quebra(nomeTenis(par, pi), BW, MS(900, 54)).slice(0, 2);
+    nl.forEach((l) => { T(l, X0, y + 46, { f: MS(900, 54) }); y += 60; });
+    const det = [par.cor, par.tamanho && "Tam. " + par.tamanho, par.material].map((s) => String(s || "").trim()).filter(Boolean).join("   ·   ");
+    if (det) { T(det, X0, y + 22, { f: MS(600, 25), cor: ESCURO }); y += 40; }
+    y += 8;
+    const nf = ar.reduce((n, a) => n + (a.antes ? 1 : 0) + (a.depois ? 1 : 0), 0);
+    const nr = ar.filter((a) => a.res === "Removido").length, na = ar.filter((a) => a.res === "Atenuado").length;
+    const st = [`${ar.length} área${ar.length === 1 ? "" : "s"}`, `${nf} foto${nf === 1 ? "" : "s"}`];
+    if (nr) st.push(`${nr} resolvido${nr === 1 ? "" : "s"}`); if (na) st.push(`${na} atenuado${na === 1 ? "" : "s"}`);
+    pilulas(st, X0, X1);
+    y += 10;
+
+    // Como chegou
+    const diag = par.diag || [], obs = String(par.diagObs || "").trim();
+    if (par.estado || diag.length || obs) {
+      const ol = obs ? quebra(obs, BW - 60, MS(500, 23)) : [];
+      const dh = 92 + (par.estado ? 56 : 0) + alturaPilulas(diag, BW - 60) + ol.length * 32 + 20;
+      ensure(dh + 20);
+      rr(X0, y, BW, dh, 22, BRANCO, PRETO, 2.5);
+      const y0 = y; y += 24;
+      fita("COMO CHEGOU", X0 + 24, y); y += 68;
+      if (par.estado) { const w = T("Estado geral na entrada:", X0 + 30, y + 26, { f: MS(600, 23) }); pilula(String(par.estado).toUpperCase(), X0 + 30 + w + 14, y, { f: MS(800, 19) }); y += 56; }
+      if (diag.length) pilulas(diag, X0 + 30, X1 - 30, { f: MS(700, 20), fundo: BRANCO, tc: PRETO, borda: PRETO });
+      ol.forEach((l) => { T(l, X0 + 30, y + 22, { f: MS(500, 23), cor: ESCURO }); y += 32; });
+      y = y0 + dh + 30;
     }
-    if (par.estado || (par.diag || []).length || cl(par.diagObs)) {
-      sec(multi ? "Como chegou" : "Como o par chegou");
-      if (par.estado) {
-        font(9.5, "normal"); tc(INK); doc.text("Estado geral na entrada:", M, y + 4.2);
-        const wx = M + doc.getTextWidth("Estado geral na entrada:") + 3; font(7.5, "bold");
-        badge(cl(par.estado), wx + doc.getTextWidth(cl(par.estado)) + 7, y, false); y += 10;
-      }
-      if ((par.diag || []).length) { label("Pontos identificados", M, y + 2); y += 5; chips(par.diag); }
-      if (cl(par.diagObs)) { font(9.5, "normal"); tc(INK); const l = split(par.diagObs, CW); ensure(l.length * 4.6 + 4); font(9.5, "normal"); tc(INK); doc.text(l, M, y + 3.5); y += l.length * 4.6 + 3; }
-      y += 4;
-    }
-    const areas = areasDe(par);
-    if (!areas.length) return;
-    sec("Área por área", 100);
-    areas.forEach((a, i) => {
-      font(9.5, "normal");
-      const pl = a.procs && a.procs.length ? split(a.procs.join("  ·  "), CW) : [];
-      const nl = cl(a.nota) ? split(a.nota, CW) : [];
-      const hasPh = a.antes || a.depois;
-      ensure(9 + (hasPh ? ph + 5 : 0) + (pl.length ? 7 + pl.length * 4.4 : 0) + (nl.length ? 7 + nl.length * 4.4 : 0) + 6);
-      font(12, "bold"); tc(INK); doc.text(cl(a.nome), M, y + 4.6);
-      if (a.res) badge(cl(RESL[a.res] || a.res), W - M, y, a.res === "Removido");
-      y += 9;
-      if (hasPh) {
-        [["ANTES", a.antes], ["DEPOIS", a.depois]].forEach(([t, path], j) => {
-          const x = M + j * (pw + gap), img = path && imgs[path];
-          fc(PH); doc.rect(x, y, pw, ph, "F");
-          if (img) { try { doc.addImage(img, "JPEG", x, y, pw, ph, undefined, "FAST"); } catch (e) { /* foto inválida */ } }
-          else { font(9, "normal"); tc(MUT); doc.text("Sem foto", x + pw / 2, y + ph / 2, { align: "center" }); }
-          font(6.8, "bold"); const tw = doc.getTextWidth(t) + 6; fc(j ? INK : WH); doc.rect(x + 3, y + 3, tw, 5.6, "F"); tc(j ? WH : INK);
-          doc.setCharSpace(0.3); doc.text(t, x + 6, y + 6.9); doc.setCharSpace(0);
+
+    // Áreas
+    ar.forEach((a) => {
+      const procs = a.procs || [];
+      const nota = String(a.nota || "").trim();
+      const nlin = nota ? quebra(nota, BW, MS(500, 22)) : [];
+      const gw = (BW - 20) / 2, gh = gw * 0.7;
+      const temFoto = a.antes || a.depois;
+      const h = 62 + (temFoto ? gh + 22 : 0) + (procs.length ? 34 + alturaPilulas(procs, BW, MS(700, 19)) : 0) + (nlin.length ? 34 + nlin.length * 30 + 6 : 0) + 30;
+      ensure(h);
+      const nomeW = a.res ? BW - larg(RESL[a.res][0], MS(800, 18)) - 60 : BW;
+      T(a.nome, X0, y + 38, { f: caber(a.nome, nomeW, 800, 36, 22) });
+      if (a.res) { const [t, fu, tc, bo] = RESL[a.res]; const w = larg(t, MS(800, 18)) + 32; pilula(t, X1 - w, y + 8, { f: MS(800, 18), fundo: fu, tc, borda: bo }); }
+      y += 62;
+      if (temFoto) {
+        [["ANTES", a.antes], ["DEPOIS", a.depois]].forEach(([t, p], j) => {
+          const x = X0 + j * (gw + 20);
+          foto(p, x, y, gw, gh);
+          pilula(t, x + 14, y + 14, { f: MS(800, 18), fundo: j ? PRETO : BRANCO, tc: j ? BRANCO : PRETO });
         });
-        y += ph + 5;
+        y += gh + 22;
       }
-      if (pl.length) { label("O que foi feito", M, y + 1.5); y += 5; font(9.5, "normal"); tc(INK); doc.text(pl, M, y + 1); y += pl.length * 4.4 + 2; }
-      if (nl.length) { label("Observação", M, y + 1.5); y += 5; font(9.5, "normal"); tc(INK); doc.text(nl, M, y + 1); y += nl.length * 4.4 + 2; }
-      y += 2; dc(LINE); doc.setLineWidth(0.3); if (i < areas.length - 1) doc.line(M, y, W - M, y); y += 5;
+      if (procs.length) { T("O QUE FOI FEITO", X0, y + 20, { f: MS(700, 18), cor: "#7A736B", esp: 1.5 }); y += 34; pilulas(procs, X0, X1, { f: MS(700, 19), fundo: BEGE, tc: PRETO }); }
+      if (nlin.length) { T("OBSERVAÇÃO", X0, y + 20, { f: MS(700, 18), cor: "#7A736B", esp: 1.5 }); y += 34; nlin.forEach((l) => { T(l, X0, y + 22, { f: MS(500, 22), cor: ESCURO }); y += 30; }); y += 6; }
+      c.fillStyle = "rgba(11,10,9,.18)"; c.fillRect(X0, y + 8, BW, 2);
+      y += 30;
     });
   });
 
-  if (multi && (cl(D.limites) || cl(D.cuidados) || cl(D.msg))) { newPage(); destinos.fim = paginaAtual(); }
-  if (cl(D.limites)) {
-    font(9.5, "normal"); const l = split(D.limites, CW - 12), bh = l.length * 4.5 + 15;
-    sec("O que o material permite", bh + 12);
-    fc(WH); dc(INK); doc.setLineWidth(0.35); doc.roundedRect(M, y, CW, bh, 2.5, 2.5, "FD");
-    label("Transparência sobre o resultado", M + 6, y + 6.5); font(9.5, "normal"); tc(INK); doc.text(l, M + 6, y + 12); y += bh + 8;
+  // ---------- Fechamento
+  const lim = String(D.limites || "").trim(), cuid = String(D.cuidados || "").split("\n").map((s) => s.trim()).filter(Boolean), msg = String(D.msg || "").trim();
+  if (multi && (lim || cuid.length || msg)) { novaPagina(false); destinos.fim = paginas.length; }
+  if (lim) {
+    const ll = quebra(lim, BW - 60, MS(500, 23));
+    const bh = 96 + ll.length * 33 + 20; ensure(bh + 20);
+    rr(X0, y, BW, bh, 22, BRANCO, PRETO, 2.5);
+    fita("O QUE O MATERIAL PERMITE", X0 + 24, y + 24);
+    ll.forEach((l, k) => T(l, X0 + 30, y + 120 + k * 33, { f: MS(500, 23), cor: ESCURO }));
+    y += bh + 30;
   }
-  const cu = String(D.cuidados || "").split("\n").map(cl).filter(Boolean);
-  if (cu.length) {
-    font(9.5, "normal"); const items = cu.map((c) => split(c, CW - 7)), hh = items.reduce((n, l) => n + l.length * 4.4 + 2, 0);
-    sec("Cuidados para manter o resultado", Math.min(hh, 60) + 12);
-    items.forEach((l) => { ensure(l.length * 4.4 + 2); fc(INK); doc.circle(M + 1.4, y + 1.9, 0.9, "F"); font(9.5, "normal"); tc(INK); doc.text(l, M + 6, y + 3); y += l.length * 4.4 + 2; });
-    y += 6;
+  if (cuid.length) {
+    const it = cuid.map((s) => quebra(s, BW - 70, MS(600, 23)));
+    ensure(70 + Math.min(it.reduce((n, l) => n + l.length * 32 + 14, 0), 300));
+    fita("CUIDADOS PARA MANTER O RESULTADO", X0, y); y += 70;
+    it.forEach((ls) => {
+      ensure(ls.length * 32 + 14);
+      c.fillStyle = PRETO; c.beginPath(); c.arc(X0 + 16, y + 14, 16, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = BEGE; c.lineWidth = 3.5; c.beginPath(); c.moveTo(X0 + 8, y + 14); c.lineTo(X0 + 14, y + 20); c.lineTo(X0 + 25, y + 8); c.stroke();
+      ls.forEach((l, k) => T(l, X0 + 48, y + 22 + k * 32, { f: MS(600, 23) }));
+      y += ls.length * 32 + 14;
+    });
+    y += 20;
   }
-  if (cl(D.msg)) {
-    font(11, "bold"); const l = split(D.msg, CW - 12), bh = l.length * 5 + 12; ensure(bh + 10);
-    fc(INK); doc.roundedRect(M, y, CW, bh, 2.5, 2.5, "F"); font(11, "bold"); tc(WH); doc.text(l, M + 6, y + 8.5); y += bh + 6;
-    if (cl(D.tecnico)) { font(8.5, "normal"); tc(MUT); doc.text("Serviço executado por " + cl(D.tecnico), M, y); }
+  if (msg) {
+    const ml = quebra(msg, BW - 72, MS(700, 28));
+    const bh = ml.length * 40 + 64 + (String(D.tecnico || "").trim() ? 40 : 0); ensure(bh + 20);
+    rr(X0, y, BW, bh, 26, PRETO);
+    ml.forEach((l, k) => T(l, X0 + 36, y + 56 + k * 40, { f: MS(700, 28), cor: BRANCO }));
+    if (String(D.tecnico || "").trim()) T("Serviço executado por " + D.tecnico.trim(), X0 + 36, y + bh - 30, { f: MS(500, 21), cor: CINZA });
+    y += bh + 20;
   }
-  alvos.forEach((a) => { if (destinos[a.destino]) { doc.setPage(a.page); doc.link(a.x, a.y, a.w, a.h, { pageNumber: destinos[a.destino] }); } });
-  const n = doc.getNumberOfPages();
-  for (let pg = 1; pg <= n; pg++) {
-    doc.setPage(pg); dc(LINE); doc.setLineWidth(0.3); doc.line(M, H - 12, W - M, H - 12);
-    font(7.5, "normal"); tc(MUT); doc.text("PrimeStep  ·  Premium Sneaker Care  ·  @primestepsneakers", M, H - 7.5); doc.text(`Página ${pg} de ${n}`, W - M, H - 7.5, { align: "right" });
-  }
+  // Rodapé da arte no fim
+  if (y + rodape.height > PH) novaPagina(false);
+  c.drawImage(rodape, 0, PH - rodape.height);
+  semRodapeTexto.add(paginas.length);
+
+  // Números de página
+  const n = paginas.length;
+  paginas.forEach((cv, i) => {
+    if (semRodapeTexto.has(i + 1)) return;
+    c = cv.getContext("2d");
+    T("PrimeStep  ·  Premium Sneaker Care  ·  @primestepsneakers", X0, PH - 32, { f: MS(500, 18), cor: "#7A736B" });
+    T(`Página ${i + 1} de ${n}`, X1, PH - 32, { f: MS(600, 18), cor: "#7A736B", al: "right" });
+  });
+
+  // PDF: uma página A4 por imagem, com os links do índice
+  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  const k = 210 / PW;
+  paginas.forEach((cv, i) => { if (i) doc.addPage(); doc.addImage(cv.toDataURL("image/jpeg", 0.86), "JPEG", 0, 0, 210, 297, undefined, "FAST"); });
+  destinos.capa = 1;
+  links.forEach((l) => { if (destinos[l.dest]) { doc.setPage(l.page); doc.link(l.x * k, l.y * k, l.w * k, l.h * k, { pageNumber: destinos[l.dest] }); } });
   return doc;
 }
 
@@ -419,7 +485,7 @@ export function RelatorioModal({ supabase, pedido, nPares = 1, servicoSugerido =
           return [p, error ? null : await blobParaDataURL(data)];
         })).then(Object.fromEntries),
       ]);
-      const doc = montarPDF(D, base, jsPDF, imgs);
+      const doc = await montarPDF(D, base, jsPDF, imgs);
       setPdf(new File([doc.output("blob")], nomeArquivo, { type: "application/pdf" }));
     } catch (e) {
       alertar("Não consegui montar o PDF. Tente de novo.");
@@ -482,7 +548,7 @@ export function RelatorioModal({ supabase, pedido, nPares = 1, servicoSugerido =
             {/* Abas dos pares */}
             <div style={{ ...S.card, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               {D.pares.map((p, i) => (
-                <Chip key={p.id} on={i === parIdx} onClick={() => setParIdx(i)}>Tênis {String.fromCharCode(65 + (i % 26))}{p.modelo ? ` · ${p.modelo.slice(0, 18)}` : ""} ({nFotosPar(p)} fotos)</Chip>
+                <Chip key={p.id} on={i === parIdx} onClick={() => setParIdx(i)}>{(p.modelo || "").trim() ? p.modelo.trim().slice(0, 22) : `Tênis ${i + 1}`} · {nFotosPar(p)} fotos</Chip>
               ))}
               <button type="button" onClick={() => { upd((c) => { c.pares.push(novoPar("")); }); setParIdx(D.pares.length); }} style={{ ...S.btn(false), borderStyle: "dashed" }}>+ Tênis</button>
               {D.pares.length > 1 && (
@@ -491,7 +557,7 @@ export function RelatorioModal({ supabase, pedido, nPares = 1, servicoSugerido =
             </div>
 
             <div style={S.card}>
-              <h2 style={S.h2}>Tênis {String.fromCharCode(65 + (parIdx % 26))}</h2>
+              <h2 style={S.h2}>{(par.modelo || "").trim() || `Tênis ${parIdx + 1}`}</h2>
               <div style={S.grid}>
                 <Campo label="Modelo" wide><input style={S.inp} value={par.modelo} placeholder="Ex.: Air Jordan 1 Mid" onChange={(e) => updPar((p) => { p.modelo = e.target.value; })} /></Campo>
                 <Campo label="Cor"><input style={S.inp} value={par.cor} onChange={(e) => updPar((p) => { p.cor = e.target.value; })} /></Campo>
