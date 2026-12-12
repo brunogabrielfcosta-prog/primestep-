@@ -44,14 +44,26 @@ function lerPrefs() { try { return JSON.parse(localStorage.getItem(CHAVE_PREFS) 
 function salvarPrefs(p) { try { localStorage.setItem(CHAVE_PREFS, JSON.stringify(p)); } catch (e) { /* sem armazenamento */ } }
 
 // Números do orçamento a partir da venda: itens, desconto, total e o que já foi pago.
+// Item lançado com menos de R$ 1 (ex.: R$ 0,10) é brinde: aparece como grátis e não entra na conta.
+const VALOR_BRINDE = 1;
+const ehTaxaEntrega = (nome) => /taxa de entrega|frete|busca/i.test(String(nome || ""));
 export function numerosDaVenda(v) {
-  const itens = (v.itens || []).map((it) => ({ servico: it.servico, quantidade: Number(it.quantidade) || 1, valor: Number(it.valor) || 0 }));
-  const subtotal = itens.length ? itens.reduce((s, it) => s + it.valor, 0) : Number(v.valor || 0);
-  const total = v.valorPago != null ? Number(v.valorPago) : subtotal;
+  const itens = (v.itens || []).map((it) => {
+    const valor = Number(it.valor) || 0;
+    return { servico: it.servico, quantidade: Number(it.quantidade) || 1, valor, brinde: valor < VALOR_BRINDE };
+  });
+  const subtotal = itens.length ? itens.reduce((s, it) => s + (it.brinde ? 0 : it.valor), 0) : Number(v.valor || 0);
+  let total = v.valorPago != null ? Number(v.valorPago) : subtotal;
+  // Diferença de centavos (do brinde lançado com valor simbólico) não vira desconto.
+  if (Math.abs(subtotal - total) < VALOR_BRINDE) total = subtotal;
   const desconto = Math.max(0, Math.round((subtotal - total) * 100) / 100);
   const pago = v.status === "pago" ? total : v.status === "parcial" ? Number(v.entrada || 0) : 0;
-  return { itens, subtotal, desconto, total, pago, falta: Math.max(0, total - pago) };
+  // Pares contados pelos serviços (sem taxa de entrega e sem roupa).
+  const pares = itens.filter((it) => !ehTaxaEntrega(it.servico) && !/tingir|roupa/i.test(it.servico)).reduce((n, it) => n + it.quantidade, 0);
+  return { itens, subtotal, desconto, total, pago, falta: Math.max(0, total - pago), pares };
 }
+const valorItem = (it) => (it.brinde ? "Grátis" : brl(it.valor));
+const nomeItem = (it) => (it.brinde ? `${it.servico} (brinde)` : it.servico);
 
 function montarPDF({ v, numero, cond, descricoes, pix }, jsPDF) {
   const N = numerosDaVenda(v);
@@ -85,7 +97,7 @@ function montarPDF({ v, numero, cond, descricoes, pix }, jsPDF) {
   doc.text(intro, M, y); y += intro.length * 4.85 + 6;
 
   // Ficha
-  const F = [["Cliente", v.cliente], ["Pares", cond.pares ? String(cond.pares) : ""], ["Válido até", fmtData(cond.validade)], ["Prazo de entrega", cond.prazo ? "até " + fmtData(cond.prazo) : ""]].filter((f) => cl(f[1]));
+  const F = [["Cliente", v.cliente], ["Pares", N.pares ? String(N.pares) : ""], ["Válido até", fmtData(cond.validade)], ["Prazo de entrega", cond.prazo ? "até " + fmtData(cond.prazo) : ""]].filter((f) => cl(f[1]));
   const cw = (CW - 8) / Math.max(1, F.length);
   fc(WH); dc(LINE); doc.setLineWidth(0.3); doc.roundedRect(M, y, CW, 18, 2.5, 2.5, "FD");
   F.forEach((f, i) => { const x = M + 4 + i * cw; label(f[0], x, y + 7); font(10, "bold"); tc(INK); doc.text(split(f[1], cw - 4)[0], x, y + 12.5); });
@@ -103,10 +115,10 @@ function montarPDF({ v, numero, cond, descricoes, pix }, jsPDF) {
     const h = 9 + dl.length * 3.8 + (dl.length ? 2 : 0);
     ensure(h);
     fc(i % 2 ? [250, 250, 248] : WH); doc.rect(M, y, CW, h, "F");
-    font(10.5, "bold"); tc(INK); doc.text(split(it.servico, xQ - M - 14)[0], M + 4, y + 6);
+    font(10.5, "bold"); tc(INK); doc.text(split(nomeItem(it), xQ - M - 14)[0], M + 4, y + 6);
     if (dl.length) { font(8.5, "normal"); tc(MUT); doc.text(dl, M + 4, y + 10.3); }
     font(10, "normal"); tc(INK); doc.text(String(it.quantidade), xQ, y + 6, { align: "center" });
-    font(10.5, "bold"); doc.text(brl(it.valor), xV, y + 6, { align: "right" });
+    font(10.5, "bold"); doc.text(valorItem(it), xV, y + 6, { align: "right" });
     y += h; dc(LINE); doc.setLineWidth(0.2); doc.line(M, y, W - M, y);
   });
   if (!N.itens.length) { font(10, "normal"); tc(INK); fc(WH); doc.rect(M, y, CW, 10, "F"); doc.text("Serviço", M + 4, y + 6.5); doc.text(brl(N.subtotal), xV, y + 6.5, { align: "right" }); y += 10; }
@@ -225,25 +237,27 @@ async function montarImagem({ v, numero, cond, descricoes, pix }) {
   y += ch + 24;
 
   // Serviços (sem a taxa de entrega, que tem o próprio bloco)
-  const ehTaxa = (it) => /taxa de entrega|frete|busca/i.test(it.servico);
+  const ehTaxa = (it) => ehTaxaEntrega(it.servico);
   const taxa = N.itens.filter(ehTaxa).reduce((s, it) => s + it.valor, 0);
   const servicos = N.itens.filter((it) => !ehTaxa(it));
   const lista = servicos.length ? servicos : [{ servico: "Serviço", quantidade: 1, valor: N.subtotal - taxa }];
   const fNome = MS(800, 34), fDesc = MS(500, 21);
-  const linhas = lista.map((it) => { const d = quebra(descricoes[it.servico] || "", BW - 120, fDesc).slice(0, 2); return { it, d, h: 66 + d.length * 28 + 18 }; });
+  const linhas = lista.map((it) => { const d = it.brinde ? [] : quebra(descricoes[it.servico] || "", BW - 120, fDesc).slice(0, 2); return { it, d, h: 66 + d.length * 28 + 18 }; });
   const sh = 74 + linhas.reduce((s, l) => s + l.h, 0) + 10;
   rr(X0, y, BW, sh, 26, PRETO);
   // fita bege do título, como o "3 PARES POR" da arte
-  const ft = `${lista.reduce((s, it) => s + (Number(it.quantidade) || 1), 0) > 1 && cond.pares ? cond.pares + " PAR" + (cond.pares > 1 ? "ES" : "") + " · " : ""}SERVIÇOS`;
+  const ft = `${N.pares > 1 ? N.pares + " PARES · " : ""}SERVIÇOS`;
   const fw = larg(ft, MS(800, 30)) + 64;
   c.fillStyle = BEGE; c.beginPath(); c.moveTo(X0 + 34, y + 20); c.lineTo(X0 + 34 + fw, y + 16); c.lineTo(X0 + 26 + fw, y + 40); c.lineTo(X0 + 34 + fw, y + 64); c.lineTo(X0 + 34, y + 62); c.lineTo(X0 + 42, y + 40); c.closePath(); c.fill();
   T(ft, X0 + 66, y + 52, { f: MS(800, 30) });
   let yy = y + 74;
   linhas.forEach(({ it, d, h }, i) => {
-    const vw = larg(brl(it.valor), MS(800, 36));
-    const nw = T(it.servico, X0 + 40, yy + 46, { f: caber(it.servico, BW - 140 - vw, 800, 34, 24), cor: BRANCO });
-    if (it.quantidade > 1) T("x" + it.quantidade, X0 + 40 + nw + 14, yy + 46, { f: MS(700, 28), cor: BEGE });
-    T(brl(it.valor), X1 - 40, yy + 46, { f: MS(800, 36), cor: BRANCO, al: "right" });
+    const vw = larg(valorItem(it), MS(800, 36));
+    const nw = T(it.servico, X0 + 40, yy + 46, { f: caber(it.servico, BW - 260 - vw, 800, 34, 24), cor: BRANCO });
+    let ex = X0 + 40 + nw + 14;
+    if (it.quantidade > 1) ex += T("x" + it.quantidade, ex, yy + 46, { f: MS(700, 28), cor: BEGE }) + 14;
+    if (it.brinde) { const bw = larg("BRINDE", MS(800, 20)) + 28; rr(ex, yy + 20, bw, 34, 17, BEGE); T("BRINDE", ex + 14, yy + 44, { f: MS(800, 20) }); }
+    T(valorItem(it), X1 - 40, yy + 46, { f: MS(800, 36), cor: it.brinde ? BEGE : BRANCO, al: "right" });
     d.forEach((l, k) => T(l, X0 + 40, yy + 80 + k * 28, { f: fDesc, cor: CINZA }));
     yy += h;
     if (i < linhas.length - 1) { c.fillStyle = "#2E2B28"; c.fillRect(X0 + 40, yy - 6, BW - 80, 2); }
@@ -352,7 +366,7 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
   const texto = [
     `Oi, ${nome1}! Segue o orçamento da PrimeStep:`,
     "",
-    ...N.itens.map((it) => `• ${it.servico}${it.quantidade > 1 ? ` (x${it.quantidade})` : ""}: ${brl(it.valor)}`),
+    ...N.itens.map((it) => `• ${nomeItem(it)}${it.quantidade > 1 ? ` (x${it.quantidade})` : ""}: ${valorItem(it).toLowerCase() === "grátis" ? "grátis" : valorItem(it)}`),
     ...(N.desconto > 0 ? ["", `Desconto: - ${brl(N.desconto)}`] : []),
     "",
     `*Total: ${brl(N.total)}*`,
@@ -409,8 +423,8 @@ export function OrcamentoModal({ venda: v, codigo, pares, prazoSugerido, telefon
           <div style={{ background: "#FFFDF8", border: "1px solid var(--paper-line)", borderRadius: 8, padding: "10px 12px" }}>
             {N.itens.map((it, i) => (
               <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 14, padding: "5px 0", borderBottom: "1px solid var(--paper-line)" }}>
-                <span>{it.servico}{it.quantidade > 1 ? ` (x${it.quantidade})` : ""}</span>
-                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontWeight: 600 }}>{brl(it.valor)}</span>
+                <span>{nomeItem(it)}{it.quantidade > 1 ? ` (x${it.quantidade})` : ""}</span>
+                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontWeight: 600 }}>{valorItem(it)}</span>
               </div>
             ))}
             {N.desconto > 0 && (
