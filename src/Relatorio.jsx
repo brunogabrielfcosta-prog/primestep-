@@ -454,18 +454,16 @@ export function RelatorioModal({ supabase, pedido, nPares = 1, servicoSugerido =
       const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
       if (error) throw error;
       setUrls((u) => ({ ...u, [path]: URL.createObjectURL(blob) }));
-      const antigo = area[tipo];
       updArea(area.id, (a) => { a[tipo] = path; });
-      if (antigo) supabase.storage.from(BUCKET).remove([antigo]);
+      // A foto antiga fica guardada na pasta: fotos de antes e depois nunca são apagadas.
     } catch (e) {
       alertar("Não consegui enviar essa foto. Tente de novo.");
     }
     setEnviando((e) => ({ ...e, [chave]: false }));
   }
   function limparFoto(area, tipo) {
-    const antigo = area[tipo];
     updArea(area.id, (a) => { a[tipo] = null; });
-    if (antigo) supabase.storage.from(BUCKET).remove([antigo]);
+    // O arquivo continua guardado na pasta; só sai do relatório.
   }
   function alertar(t) { setErro(t); setTimeout(() => setErro(""), 5000); }
 
@@ -595,7 +593,7 @@ export function RelatorioModal({ supabase, pedido, nPares = 1, servicoSugerido =
                 <div key={a.id} style={{ border: "1px solid var(--paper-line)", borderRadius: 10, padding: 12, marginBottom: 10, background: "#fff" }}>
                   <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 10 }}>
                     <input value={a.nome} aria-label="Nome da área" onChange={(e) => updArea(a.id, (x) => { x.nome = e.target.value; })} style={{ flex: 1, minWidth: 0, border: "none", fontFamily: "Manrope, Inter, sans-serif", fontWeight: 800, fontSize: 16, padding: "4px 0", background: "transparent", color: "var(--ink)" }} />
-                    <button type="button" onClick={() => { [a.antes, a.depois].filter(Boolean).length && supabase.storage.from(BUCKET).remove([a.antes, a.depois].filter(Boolean)); updPar((p) => { p.areas = p.areas.filter((x) => x.id !== a.id); }); }} style={{ border: "none", background: "none", color: "var(--muted)", fontSize: 12.5, minHeight: 40, cursor: "pointer" }}>Remover</button>
+                    <button type="button" onClick={() => { updPar((p) => { p.areas = p.areas.filter((x) => x.id !== a.id); }); }} style={{ border: "none", background: "none", color: "var(--muted)", fontSize: 12.5, minHeight: 40, cursor: "pointer" }}>Remover</button>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 8 }}>
                     {["antes", "depois"].map((t) => (
