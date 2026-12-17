@@ -618,7 +618,7 @@ async function loadPedidos() {
   const { data, error } = await supabase.from("pedidos").select("*").order("data_entrada", { ascending: false });
   if (error) {
     avisarErro("carregar os pares em processo", error);
-    return [];
+    return null; // null = não carregou (diferente de "não tem nenhum")
   }
   return (data || []).map(rowToPedido);
 }
@@ -3058,7 +3058,7 @@ function ResumoDoMes({ vendas, despesas, clientes, mesKey, mesLabel, alvo }) {
 }
 
 // ---------- Operacional: onde estão os pares ----------
-function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, onEditar, onExcluir, onAdicionarVenda, onOrcamento }) {
+function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, onEditar, onExcluir, onAdicionarVenda, onOrcamento, pedidosOk = true }) {
   const [verEntregues, setVerEntregues] = useState(false);
   const [busca, setBusca] = useState("");
   // Relatórios de antes e depois: quais pedidos já têm e qual está aberto.
@@ -3283,7 +3283,7 @@ function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, o
         style={{ ...inputStyle, background: "#FFFDF8" }}
       />
 
-      {foraDoControle.length > 0 && !termo && (
+      {pedidosOk && foraDoControle.length > 0 && !termo && (
         <LedgerCard style={{ padding: "14px 16px", border: "1px solid var(--rust)" }}>
           <div style={{ ...rotulo, color: "var(--rust)", marginBottom: 4 }}>Vendas recentes fora do controle ({foraDoControle.length})</div>
           <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12.5, color: "var(--muted)", marginBottom: 10 }}>
@@ -3585,6 +3585,7 @@ function PrimeStepApp() {
   const [despesas, setDespesas] = useState([]);
   const [assinaturas, setAssinaturas] = useState([]);
   const [pedidos, setPedidos] = useState([]);
+  const [pedidosOk, setPedidosOk] = useState(false);
   const [metas, setMetas] = useState({}); // metas salvas no banco, por mês (AAAA-MM)
   const [clientes, setClientes] = useState([]);
   const [clientesOk, setClientesOk] = useState(true); // false = tabela de clientes ainda não existe
@@ -3616,7 +3617,8 @@ function PrimeStepApp() {
       setVendas(v);
       setDespesas(d);
       setAssinaturas(a);
-      setPedidos(p);
+      setPedidos(p || []);
+      setPedidosOk(p !== null);
       setMetas(mt);
       setClientes(cl || []);
       setClientesOk(cl !== null);
@@ -3792,7 +3794,14 @@ function PrimeStepApp() {
     if (atualizado.etapa === "primestep" && pedido.etapa === "terceirizado") atualizado.dataTerceirizado = null;
     persistPedidos(pedidos.map((p) => (p.id === pedido.id ? atualizado : p)), { type: "upsert", item: atualizado });
   }
-  function adicionarVendaAoControle(v, etapa) {
+  async function adicionarVendaAoControle(v, etapa) {
+    // Confere no banco antes de criar: se a venda já tem par no controle, não cria outro.
+    const { data: ja, error } = await supabase.from("pedidos").select("id").eq("venda_id", v.id).limit(1);
+    if (error || (ja && ja.length)) {
+      const p = await loadPedidos();
+      if (p) { setPedidos(p); setPedidosOk(true); }
+      return;
+    }
     const novo = pedidoDaVenda(v, etapa, proximoCodigo(pedidos));
     persistPedidos([novo, ...pedidos], { type: "upsert", item: novo });
   }
@@ -4927,6 +4936,7 @@ function PrimeStepApp() {
                 onEditar={(p) => setModal({ type: "pedido", initial: p })}
                 onExcluir={deletePedido}
                 onAdicionarVenda={adicionarVendaAoControle}
+                pedidosOk={pedidosOk}
                 onOrcamento={(v, p) => setOrcamento({ v, pedido: p })}
               />
             )}
