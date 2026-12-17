@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import imgTopo from "./assets/orcamento/topo.jpg";
 import imgRodape from "./assets/orcamento/rodape.jpg";
+import { salvarPostsAutomaticos } from "./PostAntesDepois.jsx";
 
 const P = {
   geral: ["Higienização completa", "Desodorização", "Impermeabilização", "Secagem controlada"],
@@ -487,6 +488,8 @@ export function RelatorioModal({ supabase, pedido, nPares = 1, servicoSugerido =
       ]);
       const doc = await montarPDF(D, base, jsPDF, imgs);
       setPdf(new File([doc.output("blob")], nomeArquivo, { type: "application/pdf" }));
+      // Aproveita as mesmas fotos para guardar a arte de post (aba Posts). Não vai para o cliente.
+      salvarPostsAutomaticos(supabase, { id: pedido.id, cliente: pedido.cliente, codigo: pedido.codigo }, D);
     } catch (e) {
       alertar("Não consegui montar o PDF. Tente de novo.");
     }

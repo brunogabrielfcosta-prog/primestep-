@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import ControlePessoal from "./ControlePessoal.jsx";
 import { RelatorioModal, carregarRelatorios } from "./Relatorio.jsx";
 import { OrcamentoModal } from "./Orcamento.jsx";
+import { PostModal, PostsTab } from "./PostAntesDepois.jsx";
 
 // Conexão com o banco de dados da Prime Step (Supabase).
 // A chave abaixo é a chave pública ("anon"), feita para ser usada no navegador.
@@ -3063,6 +3064,8 @@ function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, o
   // Relatórios de antes e depois: quais pedidos já têm e qual está aberto.
   const [relatorios, setRelatorios] = useState({});
   const [relAberto, setRelAberto] = useState(null);
+  // Post de antes e depois (só para o Instagram, não vai para o cliente).
+  const [postAberto, setPostAberto] = useState(null);
   const atualizarRelatorios = useCallback(() => { carregarRelatorios(supabase).then(setRelatorios); }, []);
   useEffect(() => { atualizarRelatorios(); }, [atualizarRelatorios]);
   // Ao marcar pronto/entregue, já abre o relatório se ele ainda não foi enviado.
@@ -3192,6 +3195,7 @@ function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, o
           <button style={{ ...btn(false), ...(relatorios[p.id]?.enviado ? { borderColor: "var(--green)", color: "var(--green)" } : {}) }} onClick={() => abrirRelatorio(p)}>
             {relatorios[p.id]?.enviado ? "Antes e depois ✓" : relatorios[p.id] ? "Antes e depois (rascunho)" : "Antes e depois"}
           </button>
+          <button style={btn(false)} onClick={() => setPostAberto(p)}>Post</button>
           {p.etapa === "entregue" && <button style={btn(false)} onClick={() => onMover(p, "primestep")}>Desfazer entrega</button>}
           {fone && (
             <a href={`https://wa.me/${fone}?text=${encodeURIComponent(recadoStatusPedido(p))}`} target="_blank" rel="noreferrer" style={{ ...btn(false), borderColor: "#25D366" }}>
@@ -3237,6 +3241,9 @@ function OperacionalTab({ pedidos, vendas, clientes = [], onMover, onProducao, o
           onAtualizado={atualizarRelatorios}
           onClose={() => setRelAberto(null)}
         />
+      )}
+      {postAberto && (
+        <PostModal key={postAberto.id} supabase={supabase} pedido={postAberto} onClose={() => setPostAberto(null)} />
       )}
       {/* Painel do dono: números de hoje */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
@@ -4303,6 +4310,7 @@ function PrimeStepApp() {
                 ["assinaturas", `Assinaturas (${assinaturas.length})`],
                 ["calendario", "Calendário"],
                 ["analises", "Análises"],
+                ["posts", "Posts"],
                 ["historico", "Histórico"],
               ].map(([key, label]) => (
                 <button
@@ -4322,7 +4330,7 @@ function PrimeStepApp() {
                 </button>
               ))}
               <div style={{ flex: 1 }} />
-              {tab !== "analises" && tab !== "historico" && tab !== "calendario" && tab !== "meta" && (
+              {tab !== "analises" && tab !== "historico" && tab !== "calendario" && tab !== "meta" && tab !== "posts" && (
                 <button
                   onClick={() => setModal({ type: tab === "despesas" ? "despesa" : tab === "assinaturas" ? "assinatura" : tab === "operacional" ? "pedido" : tab === "clientes" ? "cliente" : "venda" })}
                   style={{
@@ -4922,6 +4930,9 @@ function PrimeStepApp() {
                 onOrcamento={(v, p) => setOrcamento({ v, pedido: p })}
               />
             )}
+
+            {/* Posts de antes e depois para o Instagram */}
+            {tab === "posts" && <PostsTab supabase={supabase} pedidos={pedidos} />}
 
             {/* Assinaturas */}
             {tab === "assinaturas" && (
